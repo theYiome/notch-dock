@@ -5,15 +5,15 @@ import QuickLookUI
 enum SortOrder: String, CaseIterable { case added = "Date Added", name = "Name", kind = "Kind" }
 
 /// The panel that grows out of a folder icon. Files can be opened, dragged out or right-clicked, and folders
-/// open in place. Keys: arrows, Space for a preview, Return, Escape, Tab for the next pinned folder, Command-Up to go back,
-/// Command-Delete for the Trash, or typing the start of a name.
+/// open in place. Keys: arrows, Space for a preview, Return, Escape, Tab for the next pinned folder, Command-Up or
+/// Left on the first file to go back, Command-Delete for the Trash, or typing the start of a name.
 final class FolderPanel: NSPanel {
     var onClose: () -> Void = {}, onDragStart: () -> Void = {}, onTab: (Int) -> Void = { _ in }
-    static let limit = 100, columns = 5, cell = NSSize(width: 92, height: 92), footer: CGFloat = 34, inset: CGFloat = 8
+    static let limit = 100, columns = 5, cell = NSSize(width: 92, height: 92), header: CGFloat = 30, inset: CGFloat = 8
 
     private let root: Stack, order: SortOrder, frost = NSVisualEffectView()
-    private var trail: [URL] = [], page = NSView(), views: [FileView] = [], selected: Int?
-    private var monitors: [Any] = [], origin = NSPoint.zero, typed = "", typedAt = Date.distantPast, loads = 0, isClosing = false
+    private var trail: [URL] = [], page = NSView(), grid = Grid(), backButton: NSButton?, views: [TileView] = [], selected: Int?
+    private var monitors: [Any] = [], origin = NSPoint.zero, typed = "", typedAt = Date.distantPast, loads = 0, isLoading = false, isClosing = false
 
     /// May take a while: macOS can ask for access first. Call it in the background.
     static func contents(_ stack: Stack, _ order: SortOrder) -> Result<[URL], Error> {
@@ -63,75 +63,122 @@ final class FolderPanel: NSPanel {
         do { files = try contents.get() } catch { problem = "Notch Dock can't open this folder.\nAllow it in System Settings > Privacy & Security > Files & Folders." }
         if files.isEmpty && problem == nil { problem = "No items" }
 
-        let cell = Self.cell, columns = Self.columns, footer = Self.footer, inset = Self.inset
-        let shown = files.prefix(Self.limit), rows = (shown.count + columns - 1) / columns
-        let width = CGFloat(columns) * cell.width + 2 * inset, gridHeight = problem == nil ? CGFloat(rows) * cell.height : 90
-        let height = min(gridHeight, 4.5 * cell.height) + footer + inset
+        let cell = Self.cell, columns = Self.columns, inset = Self.inset, header = trail.isEmpty ? 0 : Self.header
+        let shown = files.prefix(Self.limit), more = files.count - shown.count
+        let top: CGFloat = problem == nil ? 0 : 60 // Room for the message above the only tile.
+        let count = shown.count + 1, rows = (count + columns - 1) / columns
+        let width = CGFloat(columns) * cell.width + 2 * inset, gridHeight = top + CGFloat(rows) * cell.height
+        let height = min(gridHeight, 4.5 * cell.height) + header + 2 * inset
         let page = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         page.wantsLayer = true; page.autoresizingMask = .minYMargin // Stays at the top while the panel changes height.
-        views = []; selected = nil
+        selected = nil
+        grid = Grid(frame: NSRect(x: 0, y: 0, width: width - 2 * inset, height: gridHeight))
+        views = shown.map { FileView($0) } + [FinderView(more: more)]
+        for (i, v) in views.enumerated() {
+            let column = problem == nil ? CGFloat(i % columns) : CGFloat(columns - 1) / 2 // Alone in the middle.
+            v.setFrameOrigin(NSPoint(x: column * cell.width, y: top + CGFloat(i / columns) * cell.height))
+            v.panel = self
+            grid.addSubview(v)
+        }
         if let problem {
             let l = NSTextField(wrappingLabelWithString: problem)
             l.alignment = .center; l.textColor = .secondaryLabelColor
-            l.frame = NSRect(x: 20, y: footer + 10, width: width - 40, height: 60)
-            page.addSubview(l)
-        } else {
-            let scroll = NSScrollView(frame: NSRect(x: inset, y: footer, width: width - 2 * inset, height: height - footer - inset))
-            scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.scrollerStyle = .overlay
-            let grid = Grid(frame: NSRect(x: 0, y: 0, width: width - 2 * inset, height: gridHeight))
-            for (i, url) in shown.enumerated() {
-                let v = FileView(url, frame: NSRect(x: CGFloat(i % columns) * cell.width, y: CGFloat(i / columns) * cell.height, width: cell.width, height: cell.height))
-                v.panel = self
-                grid.addSubview(v); views.append(v)
-            }
-            scroll.documentView = grid
-            page.addSubview(scroll)
+            l.frame = NSRect(x: 12, y: files.isEmpty && (try? contents.get()) != nil ? 24 : 8, width: grid.frame.width - 24, height: 50)
+            grid.addSubview(l)
         }
-        let more = files.count - shown.count
-        let button = NSButton(title: more > 0 ? "\(more) More in Finder" : "Open in Finder", target: self, action: #selector(openInFinder))
-        button.bezelStyle = .accessoryBarAction; button.sizeToFit()
-        button.setFrameOrigin(NSPoint(x: (width - button.frame.width) / 2, y: (footer - button.frame.height) / 2))
-        page.addSubview(button)
-        if !trail.isEmpty {
-            let b = NSButton(title: "Back", image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)!, target: self, action: #selector(goBack))
-            b.imagePosition = .imageLeading; b.bezelStyle = .accessoryBarAction; b.sizeToFit()
-            b.setFrameOrigin(NSPoint(x: inset + 4, y: (footer - b.frame.height) / 2))
-            page.addSubview(b)
+        let scroll = NSScrollView(frame: NSRect(x: inset, y: inset, width: width - 2 * inset, height: height - header - 2 * inset))
+        scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.scrollerStyle = .overlay
+        scroll.documentView = grid
+        page.addSubview(scroll)
+        backButton = nil
+        if let folder = trail.last {
+            let b = NSButton(image: NSImage(systemSymbolName: "chevron.backward.circle.fill", accessibilityDescription: "Back")!.withSymbolConfiguration(.init(pointSize: 17, weight: .medium))!, target: self, action: #selector(goBack))
+            b.isBordered = false; b.toolTip = "Back (Left Arrow on the first item)"; b.contentTintColor = .secondaryLabelColor
+            b.frame = NSRect(x: inset + 4, y: height - header - 2, width: 24, height: 24)
+            let l = NSTextField(labelWithString: FileManager.default.displayName(atPath: folder.path))
+            l.font = .systemFont(ofSize: 12, weight: .semibold); l.alignment = .center; l.lineBreakMode = .byTruncatingMiddle
+            l.frame = NSRect(x: 44, y: height - header + 2, width: width - 88, height: 16)
+            page.addSubview(b); page.addSubview(l)
+            backButton = b
         }
         return page
     }
-    private final class Grid: NSView { override var isFlipped: Bool { true } }
+    /// The tiles, with one highlight that glides to the chosen tile.
+    private final class Grid: NSView {
+        override var isFlipped: Bool { true }
+        private let highlight = CALayer()
+        func highlight(_ frame: NSRect) {
+            let isNew = highlight.superlayer == nil
+            if isNew {
+                wantsLayer = true
+                highlight.cornerRadius = 8; highlight.cornerCurve = .continuous
+                layer?.insertSublayer(highlight, at: 0)
+            }
+            CATransaction.begin(); CATransaction.setDisableActions(isNew || reduceMotion); CATransaction.setAnimationDuration(0.12)
+            effectiveAppearance.performAsCurrentDrawingAppearance { highlight.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor }
+            highlight.frame = frame
+            CATransaction.commit()
+        }
+    }
 
     func open(_ url: URL) {
+        guard !isLoading else { return }
         let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
         if v?.isDirectory == true && v?.isPackage != true { trail.append(url); load(forward: true) }
         else { NSWorkspace.shared.open(url); dismiss() }
     }
-    @objc private func openInFinder() { NSWorkspace.shared.open(trail.last ?? root.url); dismiss() }
-    @objc private func goBack() { if !trail.isEmpty { let from = trail.removeLast(); load(forward: false, select: from) } }
+    func openInFinder() { NSWorkspace.shared.open(trail.last ?? root.url); dismiss() }
+    @objc private func goBack() { if !trail.isEmpty, !isLoading { let from = trail.removeLast(); load(forward: false, select: from) } }
 
-    /// Shows the last folder of the trail; the old page slides out as the new one slides in.
+    /// Shows the last folder of the trail. A folder grows out of its icon, and shrinks back into it.
     private func load(forward: Bool, select: URL? = nil) {
-        loads += 1
+        loads += 1; isLoading = true
+        let icon = forward ? views.first { $0.url == trail.last }.map(center) : nil
         let load = loads, stack = trail.last.map { Stack.folder($0) } ?? root, order = order, byKey = selected != nil || select != nil
         DispatchQueue.global(qos: .userInitiated).async {
             let contents = Self.contents(stack, order)
             DispatchQueue.main.async { [self] in
                 guard load == loads, !isClosing else { return }
+                isLoading = false
                 let old = page
                 page = makePage(contents)
-                let new = page, size = new.frame.size, slide: CGFloat = reduceMotion ? 0 : forward ? 60 : -60
-                new.setFrameOrigin(NSPoint(x: slide, y: frost.bounds.height - size.height)); new.alphaValue = 0
+                let new = page, size = new.frame.size, home = select.flatMap { s in views.firstIndex { $0.url == s } }
+                new.setFrameOrigin(NSPoint(x: 0, y: frost.bounds.height - size.height))
                 frost.addSubview(new)
-                if byKey, let i = select.flatMap({ s in views.firstIndex { $0.url == s } }) ?? (views.isEmpty ? nil : 0) { choose(i) }
+                if byKey { choose(home ?? 0) } else if let home { views[home].scrollToVisible(views[home].bounds) }
+                // Both pages hang from the top, so their distance to it is what they share.
+                let from = icon ?? home.map { center(views[$0]) } ?? NSPoint(x: size.width / 2, y: 0)
+                zoom(forward ? new : old, about: from, out: !forward)
+                fade(forward ? old : new, out: forward)
                 NSAnimationContext.runAnimationGroup({
-                    $0.duration = 0.22; $0.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    $0.duration = 0.25; $0.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     animator().setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
-                    new.animator().alphaValue = 1; new.animator().frame.origin.x = 0
-                    old.animator().alphaValue = 0; old.animator().frame.origin.x = -slide
                 }, completionHandler: { old.removeFromSuperview(); self.invalidateShadow() })
             }
         }
+    }
+    /// The middle of a tile's icon: x from the left and y down from the top of the page.
+    private func center(_ v: TileView) -> NSPoint {
+        guard let page = v.enclosingScrollView?.superview else { return .zero }
+        let p = page.convert(NSPoint(x: v.icon.frame.midX, y: v.icon.frame.midY), from: v)
+        return NSPoint(x: p.x, y: min(max(page.bounds.height - p.y, 0), page.bounds.height))
+    }
+    private func zoom(_ page: NSView, about p: NSPoint, out: Bool) {
+        guard let layer = page.layer, !reduceMotion else { return fade(page, out: out) }
+        let y = page.bounds.height - p.y
+        let small = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(p.x, y, 0), 0.1, 0.1, 1), -p.x, -y, 0)
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = out ? CATransform3DIdentity : small; a.toValue = out ? small : CATransform3DIdentity
+        a.duration = 0.25; a.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1)
+        a.fillMode = .forwards; a.isRemovedOnCompletion = !out
+        layer.add(a, forKey: "zoom")
+        fade(page, out: out)
+    }
+    private func fade(_ page: NSView, out: Bool) {
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = out ? 1 : 0; a.toValue = out ? 0 : 1; a.duration = 0.18
+        a.fillMode = .forwards; a.isRemovedOnCompletion = !out
+        page.layer?.add(a, forKey: "fade")
     }
 
     // MARK: Opening and closing
@@ -176,10 +223,12 @@ final class FolderPanel: NSPanel {
     // MARK: Keyboard
 
     private func choose(_ i: Int) {
-        guard !views.isEmpty else { return }
-        if let selected, selected < views.count { views[selected].isSelected = false }
-        selected = min(max(i, 0), views.count - 1)
-        views[selected!].isSelected = true
+        let i = min(max(i, 0), views.count - 1), v = views[i]
+        selected = i
+        grid.highlight(v.frame)
+        v.scrollToVisible(v.bounds.insetBy(dx: 0, dy: -8))
+        NSAccessibility.post(element: v, notification: .focusedUIElementChanged)
+        backButton?.contentTintColor = i == 0 ? .controlAccentColor : .secondaryLabelColor // Lit while Left goes back.
         if isPreviewing { QLPreviewPanel.shared().reloadData() }
     }
     override func keyDown(with event: NSEvent) {
@@ -189,9 +238,10 @@ final class FolderPanel: NSPanel {
         case 48: onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
         case 49 where typed.isEmpty || Date().timeIntervalSince(typedAt) >= 1: choose(now ?? 0); togglePreview() // Space, unless it's part of a name.
         case 36, 76: if let now { views[now].open() } // Return, Enter
-        case 51 where command: if let now { views[now].trash() } // Delete
+        case 51 where command: if let now { (views[now] as? FileView)?.trash() } // Delete
         case 126 where command: goBack()
         case 125 where command: if let now { views[now].open() }
+        case 123 where now == 0 && !trail.isEmpty: if !event.isARepeat && !isPreviewing { goBack() } // Holding the key stops at the first file.
         case 123: choose((now ?? 1) - 1)
         case 124: choose((now ?? -1) + 1)
         case 126: if let now, now >= Self.columns { choose(now - Self.columns) } else { choose(now ?? 0) }
@@ -202,7 +252,7 @@ final class FolderPanel: NSPanel {
             guard !command, let s = event.characters, s.rangeOfCharacter(from: .alphanumerics.union(.punctuationCharacters).union(.whitespaces)) != nil else { return super.keyDown(with: event) }
             typed = Date().timeIntervalSince(typedAt) < 1 ? typed + s : s
             typedAt = Date()
-            if let i = views.firstIndex(where: { $0.url.lastPathComponent.range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil }) { choose(i) }
+            if let i = views.firstIndex(where: { $0.url?.lastPathComponent.range(of: typed, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil }) { choose(i) }
         }
     }
     /// Command keys arrive here instead of in keyDown.
@@ -217,7 +267,7 @@ final class FolderPanel: NSPanel {
 
 /// macOS finds us through the key window, and closes the preview itself on Space or Escape.
 extension FolderPanel: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-    private var chosen: FileView? { selected.flatMap { $0 < views.count ? views[$0] : nil } }
+    private var chosen: FileView? { selected.flatMap { views[$0] as? FileView } }
     private var isPreviewing: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible && QLPreviewPanel.shared().delegate === self }
     private func togglePreview() {
         guard chosen != nil, let p = QLPreviewPanel.shared() else { return }
@@ -247,25 +297,18 @@ extension FolderPanel: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     func previewPanel(_ p: QLPreviewPanel!, transitionImageFor item: QLPreviewItem!, contentRect: UnsafeMutablePointer<NSRect>!) -> Any! { chosen?.image }
 }
 
-final class FileView: NSView, NSDraggingSource {
-    let url: URL
-    private let icon = NSImageView(), label: NSTextField
-    weak var panel: FolderPanel?
-    private var pressedAt: NSPoint?
-    /// Chosen with the keyboard.
-    var isSelected = false {
-        didSet {
-            effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = isSelected ? NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor : nil }
-            if isSelected { scrollToVisible(bounds.insetBy(dx: 0, dy: -8)); NSAccessibility.post(element: self, notification: .focusedUIElementChanged) }
-        }
-    }
+// MARK: - Tiles
 
-    init(_ url: URL, frame: NSRect) {
-        self.url = url
-        label = NSTextField(wrappingLabelWithString: FileManager.default.displayName(atPath: url.path))
-        super.init(frame: frame)
-        wantsLayer = true; layer?.cornerRadius = 8; layer?.cornerCurve = .continuous
-        icon.image = NSWorkspace.shared.icon(forFile: url.path)
+/// An icon with a name below it. It can be clicked, or chosen with the keyboard.
+class TileView: NSView {
+    let icon = NSImageView(), label: NSTextField
+    var url: URL? { nil }
+    weak var panel: FolderPanel?
+    fileprivate var pressedAt: NSPoint? { didSet { icon.animator().alphaValue = pressedAt == nil ? 1 : 0.6 } }
+
+    init(_ name: String) {
+        label = NSTextField(wrappingLabelWithString: name)
+        super.init(frame: NSRect(origin: .zero, size: FolderPanel.cell))
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.frame = NSRect(x: (frame.width - 48) / 2, y: 6, width: 48, height: 48)
         label.font = .systemFont(ofSize: 11); label.alignment = .center; label.textColor = .labelColor
@@ -273,24 +316,49 @@ final class FileView: NSView, NSDraggingSource {
         label.cell?.truncatesLastVisibleLine = true
         label.frame = NSRect(x: 4, y: 57, width: frame.width - 8, height: 30)
         addSubview(icon); addSubview(label)
+        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel(name)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ p: NSPoint) -> NSView? { frame.contains(p) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    func open() {}
+    override func accessibilityPerformPress() -> Bool { open(); return true }
+    override func mouseDown(with e: NSEvent) { pressedAt = e.locationInWindow }
+    override func mouseUp(with e: NSEvent) { if pressedAt != nil, bounds.contains(convert(e.locationInWindow, from: nil)) { open() }; pressedAt = nil }
+}
+
+/// The last tile: shows the folder in Finder, with all the files that didn't fit.
+final class FinderView: TileView {
+    init(more: Int) {
+        super.init(more > 0 ? "\(more) More in Finder" : "Open in Finder")
+        icon.image = NSImage(systemSymbolName: "arrowshape.turn.up.right.circle", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 40, weight: .light))
+        icon.contentTintColor = .secondaryLabelColor
+        label.lineBreakMode = .byWordWrapping
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func open() { panel?.openInFinder() }
+}
+
+final class FileView: TileView, NSDraggingSource {
+    private let file: URL
+    override var url: URL { file }
+
+    init(_ url: URL) {
+        file = url
+        super.init(FileManager.default.displayName(atPath: url.path))
+        icon.image = NSWorkspace.shared.icon(forFile: url.path)
         toolTip = url.lastPathComponent
-        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel(url.lastPathComponent)
         let r = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 48, height: 48), scale: 2, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: r) { [weak self] t, _ in
             if let t { DispatchQueue.main.async { self?.icon.image = t.nsImage } }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    override func hitTest(_ p: NSPoint) -> NSView? { frame.contains(p) ? self : nil }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     var image: NSImage? { icon.image }
     var iconOnScreen: NSRect { window?.convertToScreen(convert(icon.frame, to: nil)) ?? .zero }
-    func open() { panel?.open(url) }
-    override func accessibilityPerformPress() -> Bool { open(); return true }
-    override func mouseDown(with e: NSEvent) { pressedAt = e.locationInWindow }
-    override func mouseUp(with e: NSEvent) { if pressedAt != nil, bounds.contains(convert(e.locationInWindow, from: nil)) { open() }; pressedAt = nil }
+    override func open() { panel?.open(url) }
     override func mouseDragged(with e: NSEvent) {
         guard let s = pressedAt, hypot(e.locationInWindow.x - s.x, e.locationInWindow.y - s.y) > 4 else { return }
         pressedAt = nil

@@ -4,12 +4,13 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 
 - Uses the default Dock's own lists of pinned apps and folders. Change them in either place and both follow.
 - When the apps would reach the current app's name, the last ones continue on the right.
+- Click an app to open it. Click it again to put its window away.
 - Dots under an icon show open windows (up to three), a dash means running without windows, faded means closed.
 - Drag to reorder, pin, unpin, or open files with an app. Command-, Option- and Command-Option-click work as in the Dock.
 - Folders and Recents open in a panel that grows out of the icon. Drag files in and out, or drop a folder between two icons to pin it.
 - Works on every screen that has a menu bar.
 - Gets out of the way when you reach for an app's menus.
-- Works without the Accessibility permission. If you allow it, right-click shows each app's full Dock menu, and badges appear.
+- Works without the Accessibility permission. If you allow it, you also get each app's full Dock menu on right-click, unread badges, and real minimizing (see below).
 
 ## Keys in a folder panel
 
@@ -17,38 +18,77 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 |---|---|
 | Arrows, Home, End, or typing a name | Choose |
 | Space | Preview with Quick Look; the arrows then show the next file |
-| Return | Open; folders open in place |
-| Command-Up | Back |
+| Return | Open; folders open in place, and the last item opens the folder in Finder |
+| Left on the first item, or Command-Up | Back to the folder before; the arrow at the top left lights up when Left does this |
 | Tab, Shift-Tab | Next or previous pinned folder |
 | Command-Delete | Move to Trash |
 | Escape | Close |
 
-## Build
+## Install
 
-You need macOS 14 or later and Apple's Command Line Tools (`xcode-select --install`). Developed and tested on macOS 27.
-
-```sh
-./build.sh
-cp -R "build/Notch Dock.app" /Applications/
-open "/Applications/Notch Dock.app"
-```
-
-The app is signed for your own Mac only, so macOS asks for folder access again after each build.
-
-## Make room
+You need macOS 14 or later and Apple's Command Line Tools; the installer offers them if they are missing. Developed and tested on macOS 27 only.
 
 ```sh
-# Show an app's menus only when the pointer is at the top (macOS 27, undocumented).
-# Without it Notch Dock leaves room for menus of a usual length.
-defaults write -g MenuBarShowMenuItemsOnHover -bool true
-
-# Keep the normal Dock out of sight. To undo, delete autohide-delay and turn autohide off.
-defaults write com.apple.dock autohide -bool true
-defaults write com.apple.dock autohide-delay -float 1000
-killall Dock
+git clone https://github.com/theYiome/notch-dock.git
+cd notch-dock
+./install.sh
 ```
+
+This builds the app on your Mac, puts it in `/Applications`, changes the settings below, restarts the Dock and opens Notch Dock. The first launch adds it to your login items. To update, run `git pull && ./install.sh`.
+
+macOS asks for access the first time you open a folder such as Downloads. The app is signed for your own Mac only, so it asks again after each update.
+
+### What it changes in macOS
+
+| Setting | Value | Why |
+|---|---|---|
+| `com.apple.dock autohide` | true | Hides the normal Dock |
+| `com.apple.dock autohide-delay` | 1000 | Keeps it hidden when the pointer touches the screen edge |
+| `MenuBarShowMenuItemsOnHover` (global, macOS 27 only) | true | Shows an app's menus only when the pointer is at the top, so your icons can use that space |
+
+The last one is a hidden setting that Apple doesn't document. Without it Notch Dock still works, but leaves room for menus of a usual length and moves more apps to the right of the notch.
+
+To install only the app and leave every setting alone, use `./install.sh --app-only`.
+
+### Uninstall
+
+```sh
+./uninstall.sh
+```
+
+Removes the app, its login item, preferences and permissions, and puts the settings back to what they were before. A setting you changed yourself since then is left alone. Your pinned apps and folders stay.
+
+## Permissions
+
+Everything on this page works without the Accessibility permission, except:
+
+| | Without | With Accessibility |
+|---|---|---|
+| Click the app in use | Hides the app with all its windows | Minimizes its front window |
+| Right-click an app | Notch Dock's own menu | The app's full Dock menu |
+| Unread badges | Not shown | Shown |
+
+To allow it, right-click an icon and choose Notch Dock > Allow Full App Menus…. It has to be allowed again after each update.
 
 ## Good to know
 
 - Changing pins or folders restarts the Dock process, because the Dock only reads its list when it starts.
 - Two features use private macOS calls: counting windows, and staying still while desktops slide. If Apple removes them, the dots disappear and the icons slide along. Nothing else depends on them.
+
+## Working on it
+
+`./build.sh` runs the tests and builds `build/Notch Dock.app`. There is no Xcode project and nothing to download.
+
+| File | What it does |
+|---|---|
+| `main.swift` | Decides what goes where, clicks, drags and menus |
+| `Views.swift` | Draws the icons and the frosted strips |
+| `FolderPanel.swift` | The folder panel, its keys and Quick Look |
+| `Layout.swift` | Order of the icons and how they split around the notch |
+| `DockPins.swift` | Reads and writes the normal Dock's lists |
+| `Files.swift` | Moving, copying and trashing files; Recents |
+| `Windows.swift` | Counts and minimizes windows |
+| `DockMenu.swift` | An app's real Dock menu, badges and recent files |
+| `FixedLayer.swift` | Keeps the icons still while desktops slide |
+
+`"build/Notch Dock.app/Contents/MacOS/NotchDock" --debug` prints the layout whenever it changes. Quit the installed copy first.

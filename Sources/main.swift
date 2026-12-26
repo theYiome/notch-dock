@@ -166,7 +166,8 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     // MARK: Making way for the menus
 
-    private var menusHideThemselves: Bool { prefs.bool(forKey: "MenuBarShowMenuItemsOnHover") } // Read from the global domain.
+    /// Older versions of macOS ignore the setting. It is read from the global domain.
+    private var menusHideThemselves: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 && prefs.bool(forKey: "MenuBarShowMenuItemsOnHover") }
 
     /// Reaching for the menus (left of our icons) moves the icons in their way until the pointer leaves
     /// the menu bar and any open menu is closed. Pointing straight at the icons keeps them.
@@ -511,9 +512,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         dismissPanel()
         let request = panelRequest, order = sortOrder(stack)
         // In the background: macOS may first ask for access to the folder, and that must not freeze the dock.
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let contents = FolderPanel.contents(stack, order)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 // Not if something else was clicked while it was loading.
                 guard let self, request == self.panelRequest, let window = view.window, let screen = window.screen else { return }
                 let p = FolderPanel(stack, order, contents: contents)
@@ -576,8 +577,15 @@ final class Controller: NSObject, NSApplicationDelegate {
         case (true, false): if let url = e.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         case (true, true): open(e) { [weak self] in self?.hideOthers(than: $0) }
         case (false, true): open(e) { if previous != $0 { previous?.hide() } }
-        default: open(e)
+        default:
+            // A click on the app in use puts its window away. Not the second half of a double click that just opened it.
+            if let app = e.app, app == previous, Date().timeIntervalSince(openedAt) > NSEvent.doubleClickInterval, Windows.areVisible(of: app.processIdentifier) { putAway(app) } else { open(e) }
         }
+    }
+    private var openedAt = Date.distantPast
+    /// Minimizes the front window if we may, otherwise hides the app, which needs no permission. The next click brings it back.
+    private func putAway(_ app: NSRunningApplication) {
+        DockMenu.queue.async { if !Windows.minimizeFront(of: app.processIdentifier) { DispatchQueue.main.async { app.hide() } } }
     }
 
     private func hideOthers(than app: NSRunningApplication?) {
@@ -586,6 +594,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     /// `then` runs only once the app is really there.
     private func open(_ e: Entry, then: @escaping (NSRunningApplication) -> Void = { _ in }) {
+        openedAt = Date()
         let twins = NSWorkspace.shared.runningApplications.filter { $0.bundleURL != nil && $0.bundleURL == e.url }
         // Opening the bundle works like a Dock click: it also reopens a closed window.
         guard let url = e.url, twins.count <= 1 else { e.app?.unhide(); e.app?.activate(); if let app = e.app, !app.isTerminated { then(app) }; return }
@@ -710,6 +719,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 }
 
+if CommandLine.arguments.contains("--remove-login-item") { try? SMAppService.mainApp.unregister(); exit(0) } // For uninstall.sh.
 if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() }) { exit(0) }
 prefs.register(defaults: ["NSStatusItemSpacing": 2, "NSStatusItemSelectionPadding": 2])
 let app = NSApplication.shared

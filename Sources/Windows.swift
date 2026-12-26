@@ -27,6 +27,29 @@ enum Windows {
         return shown || minimized || appHidden
     }
 
+    /// Whether an app has a window in view right now: not minimized, hidden or on another desktop.
+    static func areVisible(of pid: pid_t) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains { w in
+            guard w[kCGWindowOwnerPID as String] as? pid_t == pid, w[kCGWindowLayer as String] as? Int == 0, w[kCGWindowAlpha as String] as? Double ?? 1 > 0,
+                  let d = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: d) else { return false }
+            return b.width >= 100 && b.height >= 60
+        }
+    }
+
+    /// Minimizes the window in use. False if it can't be done, which is always so without the Accessibility permission.
+    static func minimizeFront(of pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        for key in ["AXFocusedWindow", "AXMainWindow"] {
+            var window: AnyObject?
+            guard AXUIElementCopyAttributeValue(app, key as CFString, &window) == .success, let window else { continue }
+            if AXUIElementSetAttributeValue(window as! AXUIElement, "AXMinimized" as CFString, kCFBooleanTrue) == .success { return true }
+        }
+        return false
+    }
+
     static func counts(for pids: Set<pid_t>) -> [pid_t: Int] {
         guard let api, let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [:] }
         var owner: [UInt32: pid_t] = [:]
