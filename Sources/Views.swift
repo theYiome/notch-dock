@@ -27,9 +27,11 @@ extension CALayer {
     func onScreen(_ key: String) -> CALayer? { animation(forKey: key) == nil ? nil : presentation() }
     /// Changes without Core Animation's own animations.
     static func still(_ change: () -> Void) { CATransaction.begin(); CATransaction.setDisableActions(true); change(); CATransaction.commit() }
+    /// Sharp on every screen.
+    static var pictureScale: CGFloat { NSScreen.screens.map(\.backingScaleFactor).max() ?? 2 }
     /// Replaces the picture, optionally with a cross-fade.
     func show(_ size: NSSize, crossFade: Bool, _ draw: ((NSRect) -> Void)?) {
-        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let scale = CALayer.pictureScale
         var picture: CGImage?
         if let draw, let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
                                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
@@ -54,7 +56,7 @@ final class SlotView: NSView, NSDraggingSource {
     var isDropTarget = false { didSet { highlight.fade(to: isDropTarget ? 1 : 0) } }
     var dragId: String?, onDragStart: () -> Void = {}, onDragEnd: (NSPoint, Bool) -> Void = { _, _ in }
     private var pressedAt: NSPoint? { didSet { press(pressedAt != nil) } }
-    var image: NSImage? { didSet { drawIcon() } }
+    var image: NSImage? { didSet { if image !== oldValue || icon.contentsScale != CALayer.pictureScale { drawIcon() } } }
     var opacity: Float = 1 { didSet { if isNew { CALayer.still { icon.opacity = opacity } } else { icon.fade(to: opacity) } } }
     var windows: Int? { didSet { if windows.map({ min(3, $0) }) != oldValue.map({ min(3, $0) }) { drawDots() } } } // nil: closed.
     var text: String?, isNew = true // New until first shown: starts in its final state.
@@ -254,10 +256,11 @@ final class Strip: NSPanel {
         }
     }
     private var shownAlpha: CGFloat { isDimmed ? dimmedAlpha : 1 }
+    override func orderOut(_ sender: Any?) { catcher.orderOut(nil); super.orderOut(sender) } // Nothing can be dropped on icons that aren't there.
     /// Out of the way for the mouse at once, for the eye a moment later.
     func fadeOut() {
         guard isVisible, !isLeaving else { return }
-        isLeaving = true; ignoresMouseEvents = true; fades += 1
+        isLeaving = true; ignoresMouseEvents = true; fades += 1; catcher.orderOut(nil)
         let fade = fades // Another fade may have started by the time this one ends.
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; animator().alphaValue = 0 }, completionHandler: { if self.isLeaving && fade == self.fades { self.orderOut(nil); self.isLeaving = false } })
     }
@@ -280,10 +283,10 @@ final class Strip: NSPanel {
     func highlight(_ id: String?) { for (k, v) in slots { v.isDropTarget = k == id } }
 
     func slot(_ id: String) -> SlotView? { slots[id] }
-    /// The icon to insert in front of (nil: after the last), and the icon under the pointer.
+    /// The icon to insert in front of (nil: after the last), and the icon under the pointer, if any.
     func target(at x: CGFloat, in ids: [String]) -> (before: String?, over: String?) {
         let v = ids.compactMap { id in slots[id].map { (id, $0.frame.minX + $0.tile.midX) } }
-        return (v.first { x < $0.1 }?.0, v.min { abs($0.1 - x) < abs($1.1 - x) }?.0)
+        return (v.first { x < $0.1 }?.0, ids.first { id in slots[id].map { $0.frame.minX <= x && x < $0.frame.maxX } ?? false })
     }
     /// Near the edge of a folder icon: between two icons rather than on one.
     func isBetweenStacks(_ x: CGFloat) -> Bool {
@@ -353,11 +356,11 @@ final class Strip: NSPanel {
         w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         w.appearance = NSAppearance(named: .vibrantDark)
     }
-    static func makeFrost() -> NSVisualEffectView {
+    static func makeFrost(corner: CGFloat = 9) -> NSVisualEffectView {
         let f = NSVisualEffectView()
         f.material = .hudWindow; f.blendingMode = .behindWindow; f.state = .active
         f.wantsLayer = true
-        f.layer?.cornerRadius = 9; f.layer?.cornerCurve = .continuous; f.layer?.masksToBounds = true
+        f.layer?.cornerRadius = corner; f.layer?.cornerCurve = .continuous; f.layer?.masksToBounds = true
         f.layer?.borderWidth = 0.5; f.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         return f
     }

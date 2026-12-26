@@ -6,12 +6,32 @@ import ServiceManagement
 /// One icon: a running app, or a pinned app that is closed (`app` is nil).
 struct Entry { var name: String, icon: NSImage?, url: URL?, app: NSRunningApplication? }
 
+/// Where things are on one screen. Without a notch both notch edges are the middle of the screen.
+struct Geometry {
+    let screen: NSScreen, notchLeft: CGFloat, notchRight: CGFloat, barBottom: CGFloat, barHeight: CGFloat
+    var hasNotch: Bool { notchLeft < notchRight }
+    init(_ s: NSScreen) {
+        screen = s
+        if let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea {
+            (notchLeft, notchRight, barBottom, barHeight) = (l.maxX, r.minX, l.minY, l.height)
+        } else {
+            barHeight = max(24, s.frame.maxY - s.visibleFrame.maxY); barBottom = s.frame.maxY - barHeight
+            notchLeft = s.frame.midX; notchRight = s.frame.midX
+        }
+    }
+    /// Whether a point is in the menu bar.
+    func inBar(_ p: NSPoint) -> Bool { p.y >= barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p) }
+}
+
 /// The icons on one screen: on both sides of its notch, or all in the right strip if it has none.
 final class Bar {
     let left = Strip(), right = Strip(), quiet = QuietBar()
     var strips: [Strip] { [left, right] }
+    var geometry: Geometry
     var barLastSeen = Date.distantPast, menusInUse = false, isFullScreen = false, isDimmed = false, lastKey = ""
-    func hide() { strips.forEach { $0.fadeOut() }; lastKey = "" }
+    init(_ g: Geometry) { geometry = g }
+    func hide() { strips.forEach { $0.fadeOut() }; quiet.hide(); lastKey = "" }
+    func close() { strips.forEach { $0.orderOut(nil) }; quiet.close() }
 }
 
 final class Controller: NSObject, NSApplicationDelegate {
@@ -20,7 +40,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var strips: [Strip] { bars.values.flatMap(\.strips) }
     private var probe: NSStatusItem!              // Invisible item: tells us where the menu bar icons begin.
     private var moveMonitor: Any?, dragMonitor: Any?, dragCount = NSPasteboard(name: .drag).changeCount, dragTimer: Timer?, pointerTimer: Timer?
-    private var observation: NSKeyValueObservation?, timer: Timer?, dotsTimer: Timer?
+    private var observation: NSKeyValueObservation?, timers: [Timer] = []
     private var settling: [Timer] = [], readingBadges = false
     private var closedIcons: [String: NSImage] = [:]
 
@@ -31,7 +51,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didHideApplicationNotification,
-                     NSWorkspace.didUnhideApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
+                     NSWorkspace.didUnhideApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             nc.addObserver(self, selector: #selector(changed), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -39,20 +59,16 @@ final class Controller: NSObject, NSApplicationDelegate {
             self?.bars.values.forEach { $0.lastKey = "" }; self?.render() // New accent color.
         }
         observation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in DispatchQueue.main.async { self?.changed() } }
-        // Slow safety net: apps can change their menus or type without any notification.
-        timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.refresh() }
-        timer?.tolerance = 1
-        // macOS sends no notification when a window opens or closes.
-        dotsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.countWindows() }
-        dotsTimer?.tolerance = 0.3
+        nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.timers.forEach { $0.invalidate() }; self?.timers = [] }
+        Access.start()
 
         if !debug && !prefs.bool(forKey: "registeredLogin") {
             prefs.set(true, forKey: "registeredLogin")
             if SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
         }
         // While one of our menus is open, these monitors would take the pointer's moves away from it.
-        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(false) }
-        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(true); self?.pointerMoved() }
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.menuIsUp = true; self?.watchPointer(false) }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.menuIsUp = false; self?.watchPointer(true); self?.pointerMoved() }
         watchPointer(true)
         changed()
     }
@@ -73,10 +89,21 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     @objc private func changed() {
+        startTimers()
         refresh()
         // Menus and spaces settle a moment after the notification.
         settling.forEach { $0.invalidate() }
         settling = [0.25, 1.0].map { t in Timer.scheduledTimer(withTimeInterval: t, repeats: false) { [weak self] _ in self?.refresh() } }
+    }
+
+    /// They stop while the screens sleep.
+    private func startTimers() {
+        guard timers.isEmpty else { return }
+        // Slow safety net: apps can change their menus or type without any notification.
+        // And macOS sends none when a window opens or closes, or when the default Dock changes.
+        timers = [Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.refresh() },
+                  Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }]
+        timers[0].tolerance = 1; timers[1].tolerance = 0.3
     }
 
     // MARK: State
@@ -105,7 +132,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         layout.sync(pinned: pinnedIds, running: found.map(\.0).filter { !pinnedIds.contains($0) })
         stacks = (DockPins.readFolders() ?? stacks.filter { $0 != .trash }) + (showsTrash ? [.trash] : [])
         if layout != before { saveLayout() }
-        countWindows()
+        windowCounts = countWindows()
         readBadges()
         render()
     }
@@ -114,21 +141,22 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard Access.allowed else { badges = [:]; return }
         guard !readingBadges else { return }
         readingBadges = true
-        Access.queue.async { [weak self] in
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let now = Access.badges()
             DispatchQueue.main.async { self?.readingBadges = false; if let self, self.badges != now { self.badges = now; self.render() } }
         }
     }
     private func badge(_ e: Entry) -> String? { e.url.flatMap { badges[$0.standardizedFileURL.path] } }
 
-    private func countWindows() {
-        dimStrips() // Keeps the time right.
-        if Files.trashIsFull != lastTrashFull { lastTrashFull.toggle(); render() }
-        // Changed in the default Dock.
-        if let now = DockPins.read(), now != pins { refresh(); return }
-        if let now = DockPins.readFolders(), now != stacks.filter({ $0 != .trash }) { refresh(); return }
-        let counts = Windows.counts(for: Set(entries.values.compactMap { $0.app?.processIdentifier }))
-        if counts != windowCounts { windowCounts = counts; render() }
+    private func countWindows() -> [pid_t: Int] { Windows.counts(for: Set(entries.values.compactMap { $0.app?.processIdentifier })) }
+
+    /// Every second: looks for what may have changed, and draws only if something did.
+    private func poll() {
+        let dockChanged = DockPins.read().map { $0 != pins } ?? false || DockPins.readFolders().map { $0 != stacks.filter { $0 != .trash } } ?? false
+        if dockChanged { refresh(); return }
+        let counts = countWindows(), trashFull = Files.trashIsFull
+        if counts != windowCounts || trashFull != lastTrashFull { windowCounts = counts; lastTrashFull = trashFull; render() }
+        else { bars.values.forEach(showQuiet) } // Keeps the time right.
     }
 
     private func saveLayout() {
@@ -142,32 +170,24 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var pins: [DockPins.Pin] = [], badges: [String: String] = [:]
     private var lastTrashFull = Files.trashIsFull, openStack: Stack?, panelRequest = 0
     private var springTarget: String?
-    private var panel: FolderPanel? { didSet { dimStrips() } }
-    private var dragging = false { didSet { dimStrips() } }
+    private var panel: FolderPanel? { didSet { dim() } }
+    private var panelDisplay: CGDirectDisplayID = 0, menuIsUp = false
+    private var dragging = false { didSet { dim() } }
 
-    /// Where things are on one screen. Without a notch both notch edges are the middle of the screen.
-    private struct Geometry { var screen: NSScreen, notchLeft: CGFloat, notchRight: CGFloat, barBottom: CGFloat, barHeight: CGFloat; var hasNotch: Bool { notchLeft < notchRight } }
-    private func geometry(_ s: NSScreen) -> Geometry {
-        if let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea {
-            return Geometry(screen: s, notchLeft: l.maxX, notchRight: r.minX, barBottom: l.minY, barHeight: l.height)
-        }
-        let h = max(24, s.frame.maxY - s.visibleFrame.maxY)
-        return Geometry(screen: s, notchLeft: s.frame.midX, notchRight: s.frame.midX, barBottom: s.frame.maxY - h, barHeight: h)
-    }
     private func number(_ s: NSScreen) -> CGDirectDisplayID { s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0 }
     private func bar(_ s: NSScreen) -> Bar {
-        if let b = bars[number(s)] { return b }
-        let b = Bar()
+        if let b = bars[number(s)] { b.geometry = Geometry(s); return b }
+        let b = Bar(Geometry(s))
         bars[number(s)] = b
         for strip in b.strips {
-            strip.catcher.drop.onDrag = { [weak self, unowned strip] in self?.dragged($0, over: strip) ?? [] }
-            strip.catcher.drop.onLeave = { [weak self, unowned strip] in strip.clearDrag(); self?.springTarget = nil }
-            strip.catcher.drop.onDrop = { [weak self, unowned strip] in self?.dropped($0, on: strip) ?? false }
+            strip.catcher.drop.onDrag = { [weak self, weak strip] info in strip.flatMap { self?.dragged(info, over: $0) } ?? [] }
+            strip.catcher.drop.onLeave = { [weak self, weak strip] in strip?.clearDrag(); self?.springTarget = nil }
+            strip.catcher.drop.onDrop = { [weak self, weak strip] info in strip.flatMap { self?.dropped(info, on: $0) } ?? false }
         }
         return b
     }
 
-    /// False in full screen, where the menu bar is hidden.
+    /// Full screen can hide the menu bar, and our icons go with it.
     private func menuBarVisible(on s: NSScreen) -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [], top = NSScreen.screens[0].frame.maxY - s.frame.maxY
         return list.contains { w in
@@ -188,10 +208,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard !dragging else { return }
         let p = NSEvent.mouseLocation
         var changed = false, watch = false
-        for screen in NSScreen.screens {
-            guard let bar = bars[number(screen)] else { continue }
-            let g = geometry(screen), strip = g.hasNotch ? bar.left : bar.right, before = bar.menusInUse
-            let inBar = p.y >= g.barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p)
+        for bar in bars.values {
+            let g = bar.geometry, screen = g.screen, strip = g.hasNotch ? bar.left : bar.right, before = bar.menusInUse, inBar = g.inBar(p)
             if bar.menusInUse {
                 let end = g.hasNotch ? g.notchLeft : screen.frame.minX + menusReach
                 bar.menusInUse = (inBar && p.x < end) || menuIsOpen(on: screen, leftOf: end)
@@ -200,7 +218,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             watch = watch || inBar || bar.menusInUse
         }
         if changed { render() }
-        dimStrips(pointerOnly: true)
+        dim()
         // Mouse moves over our own icons or an open menu aren't reported, so check until the pointer has left.
         if watch {
             if pointerTimer == nil { pointerTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.pointerMoved() } }
@@ -208,22 +226,24 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     /// In full screen the icons step back until the pointer comes to the top or something of ours is open.
-    /// On a mere move of the pointer, nothing is looked up again unless it makes a difference.
-    private func dimStrips(pointerOnly: Bool = false) {
+    private func dim() {
         let p = NSEvent.mouseLocation
-        for screen in NSScreen.screens {
-            guard let bar = bars[number(screen)] else { continue }
-            let g = geometry(screen), inBar = p.y >= g.barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p)
-            let dimmed = bar.isFullScreen && !inBar && !dragging && panel == nil
-            if pointerOnly && dimmed == bar.isDimmed { continue }
+        for (id, bar) in bars {
+            let dimmed = bar.isFullScreen && !bar.geometry.inBar(p) && !dragging && !menuIsUp && !(panel != nil && panelDisplay == id)
+            guard dimmed != bar.isDimmed else { continue }
             bar.isDimmed = dimmed
             bar.strips.forEach { $0.isDimmed = dimmed }
-            // macOS shows its own time and battery once the pointer is at the top.
-            guard dimmed, !bar.lastKey.isEmpty else { bar.quiet.hide(); continue }
-            let from = bar.left.isVisible ? bar.left.frame.minX + graceSide : g.hasNotch ? g.notchLeft - notchGap : bar.right.frame.minX + graceSide
-            let to = bar.right.isVisible ? bar.right.frame.maxX - graceSide : g.notchRight + notchGap
-            bar.quiet.show(besides: min(from, to)...to, y: g.barBottom, height: g.barHeight, on: screen, Desktops(on: number(screen), neighbours: true))
+            showQuiet(bar)
         }
+    }
+
+    /// Time, battery and the next desktops. macOS shows its own once the pointer is at the top.
+    private func showQuiet(_ bar: Bar) {
+        guard bar.isDimmed, !bar.lastKey.isEmpty else { bar.quiet.hide(); return }
+        let g = bar.geometry
+        let from = bar.left.isVisible ? bar.left.frame.minX + graceSide : g.hasNotch ? g.notchLeft - notchGap : bar.right.frame.minX + graceSide
+        let to = bar.right.isVisible ? bar.right.frame.maxX - graceSide : g.notchRight + notchGap
+        bar.quiet.show(besides: min(from, to)...to, y: g.barBottom, height: g.barHeight, on: g.screen, Desktops(on: number(g.screen), neighbours: true))
     }
 
     private func menuIsOpen(on s: NSScreen, leftOf x: CGFloat) -> Bool {
@@ -239,11 +259,10 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func render() {
         let screens = NSScreen.screens, now = Set(screens.map(number))
-        for (id, b) in bars where !now.contains(id) { b.strips.forEach { $0.orderOut(nil) }; b.quiet.close(); bars[id] = nil }
+        for (id, b) in bars where !now.contains(id) { b.close(); bars[id] = nil }
         for s in screens { bar(s).isFullScreen = Desktops(on: number(s), neighbours: false).isFullScreen }
-        dimStrips()
-        for s in screens { render(bar(s), geometry(s)) }
-        dimStrips() // Again, now that everything is in its place.
+        dim()
+        for b in bars.values { render(b, b.geometry); showQuiet(b) }
     }
 
     private func render(_ bar: Bar, _ g: Geometry) {
@@ -255,7 +274,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
         // The status icons are equally far from the right edge on every screen.
         var status: CGFloat = 420
-        if let w = probe.button?.window, let s = w.screen, w.frame.minX > geometry(s).notchRight { status = s.frame.maxX - w.frame.minX }
+        if let w = probe.button?.window, let s = w.screen, w.frame.minX > Geometry(s).notchRight { status = s.frame.maxX - w.frame.minX }
         let end = g.screen.frame.maxX - status - 58 - edgeGap // Room for the system's access indicator, left of the icons.
         // macOS hides the menus until the pointer is at the top, so only the app's name needs room.
         // If that setting is off, or a macOS update removes it, leave room for menus of a usual length instead.
@@ -268,6 +287,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         let from = g.hasNotch ? g.notchRight + notchGap : start
         let shown = room(from, end, stacks) > 0 ? stacks : [] // Apps come first if space is short.
         let plan = Plan(ids, leftSlots: g.hasNotch ? room(start, g.notchLeft - notchGap, []) : 0, rightSlots: room(from, end, shown))
+        // "+N" goes where there is room for it.
+        let moreOnLeft = g.hasNotch && room(from, end, shown) < 1 && !plan.left.isEmpty, leftMore = moreOnLeft ? plan.hidden : [], rightMore = moreOnLeft ? [] : plan.hidden
 
         let frontPid = front?.processIdentifier
         let key = "\(plan)|\(shown.map(\.id))\(Files.trashIsFull)|\(frontPid ?? 0)|\(bar.menusInUse)|\(g.screen.frame)\(g.notchLeft),\(g.barBottom)|\(g.hasNotch ? 0 : start)|" + ids.map { id in entries[id].map { "\($0.app?.processIdentifier ?? 0),\($0.app?.isHidden == true),\(windowCounts[$0.app?.processIdentifier ?? 0] ?? 0),\(badge($0) ?? ""),\($0.url?.path ?? "");" } ?? "" }.joined()
@@ -276,9 +297,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         let crossing = Set(bar.left.iconIds).intersection(plan.right).union(Set(bar.right.iconIds).intersection(plan.left))
         if g.hasNotch {
             // The margins of both sides meet in the middle of the notch (or one covers all of it), so the space between is ours too.
-            let notch = g.notchRight - g.notchLeft + 2 * notchGap, alone = plan.left.isEmpty || plan.right.isEmpty && plan.hidden.isEmpty && shown.isEmpty
-            fill(bar.left, plan.left.reversed(), [], [], at: g.notchLeft - notchGap, outward: -1, inner: alone ? notch : notch / 2, g, frontPid, hidden: bar.menusInUse, crossing)
-            fill(bar.right, plan.right, plan.hidden, shown, at: g.notchRight + notchGap, outward: 1, inner: alone ? notch : notch / 2, g, frontPid, hidden: false, crossing)
+            let notch = g.notchRight - g.notchLeft + 2 * notchGap, alone = plan.left.isEmpty || plan.right.isEmpty && rightMore.isEmpty && shown.isEmpty
+            fill(bar.left, plan.left.reversed(), leftMore, [], at: g.notchLeft - notchGap, outward: -1, inner: alone ? notch : notch / 2, g, frontPid, hidden: bar.menusInUse, crossing)
+            fill(bar.right, plan.right, rightMore, shown, at: g.notchRight + notchGap, outward: 1, inner: alone ? notch : notch / 2, g, frontPid, hidden: false, crossing)
         } else {
             let count = plan.right.count + (plan.hidden.isEmpty ? 0 : 1)
             let width = CGFloat(count + shown.count) * slot + 2 * pad + (count > 0 && !shown.isEmpty ? dividerGap : 0)
@@ -459,8 +480,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         if let id = info.draggingPasteboard.string(forType: iconType) {
             if id.hasPrefix("@") {
                 guard let stack, let dragged = stacks.first(where: { $0.id == id }) else { return false }
-                if stack == .trash { DockPins.unpin(dragged) } else { pin([dragged], before: folderTarget(strip, x)) }
-                refresh()
+                if stack == .trash { DockPins.unpin(dragged); refresh() } else { pin([dragged], before: folderTarget(strip, x)) }
                 return true
             }
             if stack == .trash, let pin = pins.first(where: { $0.id == id }) {
@@ -522,7 +542,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private func dragEnded(_ id: String, at p: NSPoint, accepted: Bool) {
         strips.forEach { $0.clearDrag() }
         guard !accepted, NSEvent.pressedMouseButtons & 1 == 0, // Still held: cancelled with Escape.
-              let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(p) }), p.y < geometry(screen).barBottom - 80 else { return }
+              let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(p) }), p.y < Geometry(screen).barBottom - 80 else { return }
         if let s = stacks.first(where: { $0.id == id }) { DockPins.unpin(s); refresh(); return }
         guard let pin = pins.first(where: { $0.id == id }) else { return }
         DockPins.set(false, pin, name: "")
@@ -568,7 +588,7 @@ final class Controller: NSObject, NSApplicationDelegate {
                     let next = all[(i + step + all.count) % all.count]
                     if let v = strip.slot(next.id) { self.openPanel(next, v) }
                 }
-                self.panel = p; self.openStack = stack
+                self.panelDisplay = self.number(screen); self.panel = p; self.openStack = stack
                 p.show(under: window.convertToScreen(view.convert(view.tile, to: nil)), on: screen)
             }
         }
@@ -668,25 +688,30 @@ final class Controller: NSObject, NSApplicationDelegate {
         view.popUp(menu(id, e))
     }
 
+    private final class Answer { var recent: [URL] = [], access: (windows: [Access.Window], commands: [Access.Command]) = ([], []) }
     private func menu(_ id: String, _ e: Entry) -> NSMenu {
         let m = NSMenu()
         if e.app == nil { m.addItem(Item("Open") { [weak self] in self?.open(e) }) }
+        // An app that hangs, or a slow disk, must not hold up the menu: after a moment it opens without their items.
+        var windows: [Access.Window] = [], commands: [Access.Command] = [], recent: [URL] = []
+        let asked = DispatchSemaphore(value: 0), answer = Answer(), pid = e.app?.processIdentifier
+        DispatchQueue.global(qos: .userInteractive).async { answer.recent = RecentFiles.urls(for: id); if let pid { answer.access = Access.menuItems(of: pid) }; asked.signal() }
+        if asked.wait(timeout: .now() + 0.3) == .success { recent = answer.recent; (windows, commands) = answer.access }
         if let app = e.app {
-            let (windows, commands) = Access.menuItems(of: app.processIdentifier)
             for w in windows {
-                let i = Item(w.title.count > 50 ? w.title.prefix(49) + "…" : w.title, on: w.isMain && !w.isMinimized) { app.unhide(); Access.show(w); app.activate() }
+                let i = Item(w.title.count > 50 ? w.title.prefix(49) + "…" : w.title, on: w.isMain && !w.isMinimized) { app.unhide(); app.activate(); Access.queue.async { Access.show(w) } }
                 if w.isMinimized { i.state = .mixed; i.mixedStateImage = NSImage(systemSymbolName: "diamond.fill", accessibilityDescription: "Minimized")?.withSymbolConfiguration(.init(pointSize: 7, weight: .regular)) } // As in the Dock.
                 m.addItem(i)
             }
             if !windows.isEmpty { m.addItem(.separator()) }
-            for c in commands { m.addItem(Item(c.title) { app.activate(); Access.run(c) }) }
+            for c in commands { m.addItem(Item(c.title) { app.activate(); Access.queue.async { Access.run(c) } }) }
             if !commands.isEmpty { m.addItem(.separator()) }
         }
         if let url = e.url {
-            addRecent(RecentFiles.urls(for: id), to: m, url)
+            addRecent(recent, to: m, url)
             m.addItem(Item("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
             let isPinned = pins.contains { $0.id == id }
-            if isPinned || e.app?.bundleIdentifier == id, id != "com.apple.finder" { // The Dock always shows Finder itself.
+            if isPinned || e.app?.bundleIdentifier == id, id != Layout.finder { // The Dock always shows Finder itself.
                 m.addItem(Item("Keep in Dock", on: isPinned) { [weak self] in
                     DockPins.set(!isPinned, DockPins.Pin(id: id, url: url), name: e.name)
                     self?.refresh()
@@ -695,13 +720,15 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         if let app = e.app {
             m.addItem(.separator())
-            if (windowCounts[app.processIdentifier] ?? 0) > 0 { m.addItem(Item("Show All Windows") { [weak self] in self?.open(e) { _ in Windows.showAll() } }) }
+            if (windowCounts[app.processIdentifier] ?? 0) > 0 { m.addItem(Item("Show All Windows") { Windows.showAll(of: app) }) }
             m.addItem(Item(app.isHidden ? "Show" : "Hide") { if app.isHidden { app.unhide() } else { app.hide() } })
             addAlternate(Item("Hide Others") { [weak self] in
                 self?.open(e) { self?.hideOthers(than: $0) }
             }, to: m)
-            m.addItem(Item("Quit") { app.terminate() })
-            addAlternate(Item("Force Quit") { app.forceTerminate() }, to: m)
+            if id != Layout.finder { // Finder always runs.
+                m.addItem(Item("Quit") { app.terminate() })
+                addAlternate(Item("Force Quit") { app.forceTerminate() }, to: m)
+            }
         }
         addSettings(to: m)
         return m

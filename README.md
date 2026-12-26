@@ -107,6 +107,7 @@ The first time you choose Empty Trash, macOS asks whether Notch Dock may control
 | `Windows.swift` | Counts and minimizes windows |
 | `Access.swift` | What needs Accessibility: an app's windows and commands, badges. Also recent files |
 | `Status.swift` | Time, battery and the next desktops, in full screen |
+| `SkyLight.swift` | Finds the private macOS calls |
 | `FixedLayer.swift` | Keeps the icons still while desktops slide, and knows which desktops there are |
 | `Icon/draw.swift` | Draws the app icon |
 

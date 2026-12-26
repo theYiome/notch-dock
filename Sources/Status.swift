@@ -64,6 +64,8 @@ final class PeekView: NSView {
 
     override func draw(_ dirty: NSRect) {
         guard let apps else { return }
+        let edge = NSShadow() // Keeps white visible on a bright background.
+        edge.shadowColor = .black.withAlphaComponent(0.8); edge.shadowBlurRadius = 2; edge.set()
         func place(_ x: CGFloat, _ width: CGFloat) -> CGFloat { onLeft ? x : bounds.width - x - width }
         let tip = NSBezierPath(), x0 = place(2, 5) + (onLeft ? 5 : 0), x1 = x0 + (onLeft ? -5 : 5)
         tip.move(to: NSPoint(x: x0, y: bounds.midY + 5)); tip.line(to: NSPoint(x: x1, y: bounds.midY)); tip.line(to: NSPoint(x: x0, y: bounds.midY - 5))

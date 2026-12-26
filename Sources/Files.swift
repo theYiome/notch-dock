@@ -46,7 +46,7 @@ enum Stack: Equatable {
     }
 }
 
-/// File operations behind the folder and Trash icons. Nothing here ever overwrites or permanently deletes.
+/// File operations behind the folder and Trash icons. Nothing here ever overwrites, and only Empty Trash deletes.
 enum Files {
     static let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     static let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")

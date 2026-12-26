@@ -12,14 +12,11 @@ enum Windows {
     private struct API { let conn: Int32, query: Query, copy: Copy, advance: Advance, id: Get32, parent: Get32, attributes: Get32, tags: Get64 }
 
     private static let api: API? = {
-        guard let lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY) else { return nil }
-        func load<T>(_ name: String, _ type: T.Type) -> T? { dlsym(lib, name).map { unsafeBitCast($0, to: type) } }
-        guard let conn = load("SLSMainConnectionID", (@convention(c) () -> Int32).self),
-              let query = load("SLSWindowQueryWindows", Query.self), let copy = load("SLSWindowQueryResultCopyWindows", Copy.self),
-              let advance = load("SLSWindowIteratorAdvance", Advance.self), let id = load("SLSWindowIteratorGetWindowID", Get32.self),
-              let parent = load("SLSWindowIteratorGetParentID", Get32.self), let attributes = load("SLSWindowIteratorGetAttributes", Get32.self),
-              let tags = load("SLSWindowIteratorGetTags", Get64.self) else { return nil }
-        return API(conn: conn(), query: query, copy: copy, advance: advance, id: id, parent: parent, attributes: attributes, tags: tags)
+        guard let query = SkyLight.load("SLSWindowQueryWindows", Query.self), let copy = SkyLight.load("SLSWindowQueryResultCopyWindows", Copy.self),
+              let advance = SkyLight.load("SLSWindowIteratorAdvance", Advance.self), let id = SkyLight.load("SLSWindowIteratorGetWindowID", Get32.self),
+              let parent = SkyLight.load("SLSWindowIteratorGetParentID", Get32.self), let attributes = SkyLight.load("SLSWindowIteratorGetAttributes", Get32.self),
+              let tags = SkyLight.load("SLSWindowIteratorGetTags", Get64.self) else { return nil }
+        return API(conn: SkyLight.connection, query: query, copy: copy, advance: advance, id: id, parent: parent, attributes: attributes, tags: tags)
     }()
 
     static func isOpen(attributes: UInt32, tags: UInt64) -> Bool {
@@ -37,10 +34,12 @@ enum Windows {
         }
     }
 
-    /// Mission Control for the front app, like the Dock's Show All Windows. A private call; without it nothing happens.
-    static func showAll() {
-        guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockSendNotification") else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { // The app has to be in front first.
+    /// Mission Control for one app, like the Dock's Show All Windows. A private call; without it nothing happens.
+    static func showAll(of app: NSRunningApplication, tries: Int = 10) {
+        guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockSendNotification"), tries > 0 else { return }
+        app.unhide(); app.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { // It always shows the front app, so wait until that is the right one.
+            guard NSWorkspace.shared.frontmostApplication == app else { showAll(of: app, tries: tries - 1); return }
             unsafeBitCast(f, to: (@convention(c) (CFString, Int32) -> Void).self)("com.apple.expose.front.awake" as CFString, 0)
         }
     }
@@ -49,7 +48,6 @@ enum Windows {
     static func minimizeFront(of pid: pid_t) -> Bool {
         guard AXIsProcessTrusted() else { return false }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
         for key in ["AXFocusedWindow", "AXMainWindow"] {
             var window: AnyObject?
             guard AXUIElementCopyAttributeValue(app, key as CFString, &window) == .success, let window else { continue }

@@ -3,7 +3,7 @@
 set -e
 cd "${0:a:h}"; mkdir -p build
 A="build/Notch Dock.app/Contents"; mkdir -p "$A/MacOS" "$A/Resources"; cp Icon/AppIcon.icns "$A/Resources/"
-swiftc Sources/{Layout,Windows,DockPins,Files}.swift Tests/main.swift -o build/tests & t=$!
+swiftc Sources/{Layout,SkyLight,Windows,DockPins,Files}.swift Tests/main.swift -o build/tests & t=$!
 swiftc -O -swift-version 5 Sources/*.swift -o "$A/MacOS/NotchDock" & b=$!
 wait $t; wait $b
 ./build/tests
@@ -16,7 +16,7 @@ cat > "$A/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>NotchDock</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.8</string>
+<key>CFBundleShortVersionString</key><string>2.9</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Shows your downloads and saves files you drop on the Downloads icon.</string>

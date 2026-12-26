@@ -12,9 +12,9 @@ final class FolderPanel: NSPanel {
     static let limit = 100, columns = 5, cell = NSSize(width: 92, height: 92), header: CGFloat = 30, inset: CGFloat = 8
 
     private static let empty = "No items"
-    private let root: Stack, order: SortOrder, frost = NSVisualEffectView()
+    private let root: Stack, order: SortOrder, frost = Strip.makeFrost(corner: 12)
     private var trail: [URL] = [], offsets: [NSPoint] = [], page = NSView(), grid = Grid(), backButton: NSButton?, views: [TileView] = [], selected: Int?
-    private var monitors: [Any] = [], origin = NSPoint.zero, typed = "", typedAt = Date.distantPast, loads = 0, isLoading = false, isClosing = false
+    private var monitors: [Any] = [], origin = NSPoint.zero, typed = "", typedAt = Date.distantPast, isLoading = false, isClosing = false
 
     /// May take a while: macOS can ask for access first. Call it in the background.
     static func contents(_ stack: Stack, _ order: SortOrder) -> Result<[URL], Error> {
@@ -48,9 +48,6 @@ final class FolderPanel: NSPanel {
         page = makePage(contents)
         setContentSize(page.frame.size)
         frost.frame = page.frame; frost.autoresizingMask = [.width, .height]
-        frost.material = .hudWindow; frost.blendingMode = .behindWindow; frost.state = .active; frost.wantsLayer = true
-        frost.layer?.cornerRadius = 12; frost.layer?.cornerCurve = .continuous; frost.layer?.masksToBounds = true
-        frost.layer?.borderWidth = 0.5; frost.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         let back = NSView(); back.wantsLayer = true
         contentView = back
         frost.frame = back.bounds
@@ -136,13 +133,13 @@ final class FolderPanel: NSPanel {
 
     /// Shows the last folder of the trail. A folder grows out of its icon, and shrinks back into it.
     private func load(forward: Bool, select: URL? = nil, at offset: NSPoint? = nil) {
-        loads += 1; isLoading = true
+        isLoading = true; typed = ""
         let icon = forward ? views.first { $0.url == trail.last }.map(center) : nil
-        let load = loads, stack = trail.last.map { Stack.folder($0) } ?? root, order = order, byKey = selected != nil
+        let stack = trail.last.map { Stack.folder($0) } ?? root, order = order, byKey = selected != nil
         DispatchQueue.global(qos: .userInitiated).async {
             let contents = Self.contents(stack, order)
             DispatchQueue.main.async { [self] in
-                guard load == loads, !isClosing else { return }
+                guard !isClosing else { return }
                 isLoading = false
                 let old = page
                 page = makePage(contents)
@@ -255,6 +252,7 @@ final class FolderPanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         guard !isClosing else { return }
         let command = event.modifierFlags.contains(.command), now = selected
+        if [36, 48, 76, 115, 119, 123, 124, 125, 126].contains(event.keyCode) { typed = "" } // Moving on ends the name being typed.
         switch event.keyCode {
         case 53: dismiss() // Escape
         case 48: onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
@@ -392,7 +390,9 @@ final class FileView: TileView, NSDraggingSource {
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .move, .link, .generic] }
     func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { if operation != [] { panel?.dismiss() } }
     func trash() { let url = url; panel?.dismiss(); Files.run { Files.discard([url]) } }
-    override func menu(for event: NSEvent) -> NSMenu? {
+    override func accessibilityPerformShowMenu() -> Bool { fileMenu().popUp(positioning: nil, at: NSPoint(x: icon.frame.minX, y: icon.frame.maxY), in: self); return true }
+    override func menu(for event: NSEvent) -> NSMenu? { fileMenu() }
+    private func fileMenu() -> NSMenu {
         let m = NSMenu(), url = url
         m.addItem(Item("Open") { [weak self] in self?.open() })
         m.addItem(Item("Quick Look") { [weak self] in if let self { self.panel?.preview(self) } })

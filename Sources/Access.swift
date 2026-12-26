@@ -4,7 +4,10 @@ import AppKit
 /// on screen. (Reading an app's real Dock menu would: it has to be opened, and it appears where the Dock is.)
 enum Access {
     static var allowed: Bool { AXIsProcessTrusted() }
+    /// For what was clicked. Asking another app can take a while, so never on the main thread.
     static let queue = DispatchQueue(label: "access", qos: .userInteractive)
+    /// How long to wait for one answer, from any app. Call once.
+    static func start() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5) }
 
     struct Window { var title: String, isMain: Bool, isMinimized: Bool, element: AXUIElement }
     struct Command { var title: String, element: AXUIElement }
@@ -15,11 +18,9 @@ enum Access {
     }
     private static func children(_ e: AXUIElement) -> [AXUIElement] { value(e, "AXChildren") as? [AXUIElement] ?? [] }
 
-    /// An app's windows on this desktop, and the "New…" commands from its File menu. Takes about 20 ms;
-    /// an app that doesn't answer in time gives nothing, so the menu still opens.
+    /// An app's windows on this desktop, and the "New…" commands from its File menu.
     static func menuItems(of pid: pid_t) -> (windows: [Window], commands: [Command]) {
         guard allowed else { return ([], []) }
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.2) // For every element, not just this app's.
         let app = AXUIElementCreateApplication(pid)
         guard let all = value(app, "AXWindows") as? [AXUIElement] else { return ([], []) }
         let windows = all.compactMap { w -> Window? in
@@ -44,7 +45,6 @@ enum Access {
     static func badges() -> [String: String] {
         guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier else { return [:] }
         let dock = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(dock, 0.5)
         guard let list = children(dock).first(where: { value($0, "AXRole") as? String == "AXList" }) else { return [:] }
         var found: [String: String] = [:]
         for tile in children(list) {
