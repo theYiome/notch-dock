@@ -22,6 +22,8 @@ extension CALayer {
         CALayer.still { opacity = value }
         add(a, forKey: "fade")
     }
+    /// What an animation shows at this moment, to go on from there when it is interrupted. Nil if it isn't running.
+    func onScreen(_ key: String) -> CALayer? { animation(forKey: key) == nil ? nil : presentation() }
     /// Changes without Core Animation's own animations.
     static func still(_ change: () -> Void) { CATransaction.begin(); CATransaction.setDisableActions(true); change(); CATransaction.commit() }
     /// Replaces the picture, optionally with a cross-fade.
@@ -251,12 +253,13 @@ final class Strip: NSPanel {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; animator().alphaValue = 0 }, completionHandler: { if self.isLeaving && fade == self.fades { self.orderOut(nil); self.isLeaving = false } })
     }
     func fadeIn() {
+        let wasLeaving = isLeaving
         isLeaving = false; ignoresMouseEvents = catching
         if !isVisible { alphaValue = 0 }
         orderFrontRegardless()
         if catching { catchDrags(true) } // Follows a strip that appeared or changed size meanwhile.
         FixedLayer.add(self)
-        if alphaValue < 1 { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 } }
+        if alphaValue < 1 || wasLeaving { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 } }
     }
     private let marker = CALayer()
     var iconIds: [String] = [], stacks: [Stack] = [] // Left to right.

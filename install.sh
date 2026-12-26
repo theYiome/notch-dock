@@ -8,6 +8,7 @@ cd "${0:a:h}"; source ./settings.sh
 case "$1" in ""|--app-only) ;; *) echo "Usage: ./install.sh [--app-only]"; exit 2 ;; esac
 
 (( macos >= 14 )) || { echo "Notch Dock needs macOS 14 or later."; exit 1 }
+[[ -w /Applications ]] || { echo "Use an admin account: Notch Dock goes in /Applications."; exit 1 }
 if ! xcrun --find swiftc >/dev/null 2>&1; then
     xcode-select --install 2>/dev/null || true
     echo "Apple's Command Line Tools are missing. Finish their installer, then run this again."; exit 1

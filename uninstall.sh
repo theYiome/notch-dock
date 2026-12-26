@@ -5,14 +5,15 @@ set -e
 cd "${0:a:h}"; source ./settings.sh
 
 quit_app
+for name in ${(k)domain}; do restore $name; done
+restart_dock
+rm -rf "$saved"
+defaults delete local.notchdock 2>/dev/null || true
 if [[ -d $app ]]; then
-    "$app/Contents/MacOS/NotchDock" --remove-login-item || true
+    tccutil reset All local.notchdock >/dev/null 2>&1 || true # Folder access and Accessibility. Needs the app to be there still.
+    if grep -q -- --remove-login-item "$app/Contents/MacOS/NotchDock"; then "$app/Contents/MacOS/NotchDock" --remove-login-item || true
+    else echo "Also remove Notch Dock in System Settings > General > Login Items."; fi # Versions before 2.2 can't do it themselves.
     rm -rf "$app"
     echo "Removed $app"
 fi
-for name in ${(k)domain}; do restore $name; done
-restart_dock
-defaults delete local.notchdock 2>/dev/null || true
-tccutil reset All local.notchdock >/dev/null 2>&1 || true # Folder access and Accessibility.
-rm -rf "$saved"
 echo "Notch Dock is gone."

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Reads an app's real menu from the default Dock. Needs System & App Protection Override; without it,
+/// Reads an app's real menu from the default Dock. Needs the Accessibility permission; without it,
 /// callers use our own menu. Only the Dock is ever read, never other apps.
 enum DockMenu {
     struct Entry { var title: String, enabled: Bool, checked: Bool, alternate: Bool, path: [Int], titles: [String], children: [Entry] }

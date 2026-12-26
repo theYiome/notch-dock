@@ -41,8 +41,8 @@ enum DockPins {
     static func set(_ pinned: Bool, _ pin: Pin, name: String) {
         edit(appsKey) { pinned ? adding(pin, name: name, to: $0) : removing(pin.id, from: $0) }
     }
-    static func arrange(_ ids: [String], adding new: (pin: Pin, name: String)? = nil) {
-        edit(appsKey) { tiles in arranged(ids, in: new.map { adding($0.pin, name: $0.name, to: tiles) } ?? tiles) }
+    static func arrange(_ ids: [String], adding new: [(pin: Pin, name: String)]) {
+        edit(appsKey) { tiles in arranged(ids, in: new.reduce(tiles) { adding($1.pin, name: $1.name, to: $0) }) }
     }
 
     // MARK: Folders and Recents
@@ -75,7 +75,7 @@ enum DockPins {
         case .file, .trash: return tiles
         }
     }
-    static func pin(_ s: Stack, order: [String]? = nil) { edit(foldersKey) { arranged(order ?? [], in: adding(s, to: $0), by: { stack($0)?.id }) } }
+    static func pin(_ new: [Stack], order: [String]) { edit(foldersKey) { arranged(order, in: new.reduce($0) { adding($1, to: $0) }, by: { stack($0)?.id }) } }
     static func unpin(_ s: Stack) { edit(foldersKey) { $0.filter { stack($0) != s } } }
 
     // MARK: Editing

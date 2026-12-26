@@ -66,6 +66,10 @@ enum Files {
     static func put(_ files: [URL], in folder: URL, copy: Bool) -> [Error] {
         files.compactMap { file in
             if file.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL { return nil }
+            let inside = folder.resolvingSymlinksInPath().path + "/", moved = file.resolvingSymlinksInPath().path + "/"
+            if inside.hasPrefix(moved) { // Copying would go on until the disk is full.
+                return CocoaError(.fileWriteInvalidFileName, userInfo: [NSLocalizedDescriptionKey: "“\(file.lastPathComponent)” can’t be put inside itself."])
+            }
             let target = freeName(for: file.lastPathComponent, in: folder)
             func disk(_ u: URL) -> NSObject? { try? u.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject }
             do {

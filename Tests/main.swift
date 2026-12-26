@@ -34,6 +34,10 @@ check(Files.put([a1.appendingPathComponent("x.txt")], in: b1, copy: false).isEmp
 check(Files.put([b1.appendingPathComponent("x.txt")], in: a1, copy: true).isEmpty && get(b1.appendingPathComponent("x.txt")) == "old" && get(a1.appendingPathComponent("x.txt")) == "old", "copy keeps the original")
 check(Files.put([b1.appendingPathComponent("x.txt")], in: b1, copy: false).isEmpty && get(b1.appendingPathComponent("x 3.txt")) == nil, "dropping into its own folder does nothing")
 check(Files.put([a1.appendingPathComponent("missing")], in: b1, copy: false).count == 1, "failures are reported")
+let inner = a1.appendingPathComponent("inner"); try! FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+check(Files.put([a1], in: inner, copy: true).count == 1 && Files.put([a1], in: a1, copy: true).count == 1 && (try! FileManager.default.contentsOfDirectory(atPath: inner.path)).isEmpty, "a folder is never copied into itself")
+let ab = tmp.appendingPathComponent("ab"); try! FileManager.default.createDirectory(at: ab, withIntermediateDirectories: true)
+check(Files.put([a1], in: ab, copy: true).isEmpty, "a folder with a similar name is fine")
 try? FileManager.default.removeItem(at: tmp)
 let mixed = DockPins.adding(.init(id: "c", url: URL(fileURLWithPath: "/c.app")), name: "c", to: base) // spacer, a.b, c
 let swapped = DockPins.arranged(["c", "a.b"], in: mixed)

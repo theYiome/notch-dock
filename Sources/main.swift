@@ -11,7 +11,7 @@ final class Bar {
     let left = Strip(), right = Strip()
     var strips: [Strip] { [left, right] }
     var barLastSeen = Date.distantPast, menusInUse = false, lastKey = ""
-    func hide() { strips.forEach { $0.orderOut(nil) }; lastKey = "" }
+    func hide() { strips.forEach { $0.fadeOut() }; lastKey = "" }
 }
 
 final class Controller: NSObject, NSApplicationDelegate {
@@ -206,7 +206,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func render() {
         let screens = NSScreen.screens, now = Set(screens.map(number))
-        for (id, b) in bars where !now.contains(id) { b.hide(); bars[id] = nil }
+        for (id, b) in bars where !now.contains(id) { b.strips.forEach { $0.orderOut(nil) }; bars[id] = nil }
         for s in screens { render(bar(s), geometry(s)) }
     }
 
@@ -287,8 +287,9 @@ final class Controller: NSObject, NSApplicationDelegate {
             v.windows = e.app.map { windowCounts[$0.processIdentifier] ?? 0 }
             v.setActive(e.app != nil && e.app?.processIdentifier == front)
             v.opacity = e.app == nil ? 0.6 : e.app!.isHidden ? 0.7 : 1
-            v.setAccessibilityValue(e.app == nil ? "closed" : "\(windowCounts[e.app!.processIdentifier] ?? 0) windows")
             v.badge = badge(e)
+            let n = v.windows ?? 0
+            v.setAccessibilityValue((e.app == nil ? "closed" : n == 1 ? "1 window" : "\(n) windows") + (v.badge.map { ", badge \($0)" } ?? ""))
             v.dragId = id
             v.onClick = { [weak self] in self?.clicked(e, $0) }
             v.onDragStart = { [weak self] in self?.catchDrags() }
@@ -422,7 +423,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         if let id = info.draggingPasteboard.string(forType: iconType) {
             if id.hasPrefix("@") {
                 guard let stack, let dragged = stacks.first(where: { $0.id == id }) else { return false }
-                if stack == .trash, folderTarget(strip, x) == Stack.trash.id, !strip.isBetweenStacks(x) { DockPins.unpin(dragged) } else { pin([dragged], before: folderTarget(strip, x)) }
+                if stack == .trash { DockPins.unpin(dragged) } else { pin([dragged], before: folderTarget(strip, x)) }
                 refresh()
                 return true
             }
@@ -432,7 +433,7 @@ final class Controller: NSObject, NSApplicationDelegate {
                 return true
             }
             guard let e = entries[id] else { return false }
-            apply(layout.dropping(id, before: before), id, e.url, e.name)
+            apply(layout.dropping(id, before: before), e.url.map { [(DockPins.Pin(id: id, url: $0), e.name)] } ?? [])
             return true
         }
         let files = droppedFiles(info)
@@ -442,10 +443,13 @@ final class Controller: NSObject, NSApplicationDelegate {
             return true
         }
         if !files.isEmpty, files.allSatisfy({ $0.pathExtension == "app" }) {
+            var new = layout, apps: [(pin: DockPins.Pin, name: String)] = []
             for url in files {
                 guard let id = Bundle(url: url)?.bundleIdentifier, id != Layout.finder else { continue }
-                apply(layout.dropping(id, before: before, pin: true), id, url, url.deletingPathExtension().lastPathComponent)
+                new = new.dropping(id, before: before, pin: true)
+                apps.append((DockPins.Pin(id: id, url: url), url.deletingPathExtension().lastPathComponent))
             }
+            apply(new, apps)
             return true
         }
         guard let over, let url = entries[over]?.url, !files.isEmpty else { return false }
@@ -455,22 +459,23 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     /// Pins folders in front of `target`, or moves them there.
     private func pin(_ new: [Stack], before target: String?) {
+        var order = stacks.map(\.id)
         for s in new where s.id != target {
-            var order = stacks.map(\.id).filter { $0 != s.id }
+            order.removeAll { $0 == s.id }
             order.insert(s.id, at: target.flatMap(order.firstIndex) ?? order.firstIndex(of: Stack.trash.id) ?? order.count)
-            DockPins.pin(s, order: order)
-            stacks = (DockPins.readFolders() ?? []) + (showsTrash ? [.trash] : [])
         }
+        DockPins.pin(new, order: order) // All at once, because each change restarts the Dock.
         refresh()
     }
 
-    private func apply(_ new: Layout, _ id: String, _ url: URL?, _ name: String) {
+    /// `apps` are the ones that moved.
+    private func apply(_ new: Layout, _ apps: [(pin: DockPins.Pin, name: String)]) {
         guard new != layout else { return }
         if new.pinned != layout.pinned {
             // Only real apps with their own identity can be pinned; Finder is always in the Dock anyway.
-            let isNew = !layout.pinned.contains(id)
-            if isNew && (id == Layout.finder || id.contains("#") || url == nil) { return }
-            DockPins.arrange(new.pinned, adding: isNew ? (DockPins.Pin(id: id, url: url!), name) : nil)
+            let added = Set(new.pinned).subtracting(layout.pinned)
+            guard added.allSatisfy({ id in id != Layout.finder && !id.contains("#") && apps.contains { $0.pin.id == id } }) else { return }
+            DockPins.arrange(new.pinned, adding: apps.filter { added.contains($0.pin.id) })
         }
         layout = new
         saveLayout()

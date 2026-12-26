@@ -26,7 +26,7 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 
 ## Install
 
-You need macOS 14 or later and Apple's Command Line Tools; the installer offers them if they are missing. Developed and tested on macOS 27 only.
+You need macOS 14 or later, an admin account and Apple's Command Line Tools. If the tools are missing, run `xcode-select --install` and wait for it to finish. Developed and tested on macOS 27 only.
 
 ```sh
 git clone https://github.com/theYiome/notch-dock.git
@@ -34,7 +34,7 @@ cd notch-dock
 ./install.sh
 ```
 
-This builds the app on your Mac, puts it in `/Applications`, changes the settings below, restarts the Dock and opens Notch Dock. The first launch adds it to your login items. To update, run `git pull && ./install.sh`.
+This builds the app on your Mac, puts it in `/Applications`, changes the settings below, restarts the Dock and opens Notch Dock. The first launch adds it to your login items. To update, run `git pull && ./install.sh`; settings you changed back yourself stay that way.
 
 macOS asks for access the first time you open a folder such as Downloads. The app is signed for your own Mac only, so it asks again after each update.
 
@@ -46,7 +46,7 @@ macOS asks for access the first time you open a folder such as Downloads. The ap
 | `com.apple.dock autohide-delay` | 1000 | Keeps it hidden when the pointer touches the screen edge |
 | `MenuBarShowMenuItemsOnHover` (global, macOS 27 only) | true | Shows an app's menus only when the pointer is at the top, so your icons can use that space |
 
-The last one is a hidden setting that Apple doesn't document. Without it Notch Dock still works, but leaves room for menus of a usual length and moves more apps to the right of the notch.
+The last two have no switch in System Settings, and Apple doesn't document the last one. Without it Notch Dock still works, but leaves room for menus of a usual length and moves more apps to the right of the notch.
 
 To install only the app and leave every setting alone, use `./install.sh --app-only`.
 
@@ -57,6 +57,15 @@ To install only the app and leave every setting alone, use `./install.sh --app-o
 ```
 
 Removes the app, its login item, preferences and permissions, and puts the settings back to what they were before. A setting you changed yourself since then is left alone. Your pinned apps and folders stay.
+
+Deleted the folder you installed from? Clone it again and run `./uninstall.sh`; the old values are kept in `~/Library/Application Support/Notch Dock`. To go back to the macOS defaults by hand:
+
+```sh
+defaults delete com.apple.dock autohide
+defaults delete com.apple.dock autohide-delay
+defaults delete -g MenuBarShowMenuItemsOnHover
+killall Dock
+```
 
 ## Permissions
 
@@ -70,8 +79,11 @@ Everything on this page works without the Accessibility permission, except:
 
 To allow it, right-click an icon and choose Notch Dock > Allow Full App Menus…. It has to be allowed again after each update.
 
+The first time you choose Empty Trash, macOS asks whether Notch Dock may control Finder.
+
 ## Good to know
 
+- The icons show only while the menu bar does, so don't set it to hide always.
 - Changing pins or folders restarts the Dock process, because the Dock only reads its list when it starts.
 - Two features use private macOS calls: counting windows, and staying still while desktops slide. If Apple removes them, the dots disappear and the icons slide along. Nothing else depends on them.
 

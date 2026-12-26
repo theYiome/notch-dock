@@ -11,8 +11,9 @@ final class FolderPanel: NSPanel {
     var onClose: () -> Void = {}, onDragStart: () -> Void = {}, onTab: (Int) -> Void = { _ in }
     static let limit = 100, columns = 5, cell = NSSize(width: 92, height: 92), header: CGFloat = 30, inset: CGFloat = 8
 
+    private static let empty = "No items"
     private let root: Stack, order: SortOrder, frost = NSVisualEffectView()
-    private var trail: [URL] = [], page = NSView(), grid = Grid(), backButton: NSButton?, views: [TileView] = [], selected: Int?
+    private var trail: [URL] = [], offsets: [NSPoint] = [], page = NSView(), grid = Grid(), backButton: NSButton?, views: [TileView] = [], selected: Int?
     private var monitors: [Any] = [], origin = NSPoint.zero, typed = "", typedAt = Date.distantPast, loads = 0, isLoading = false, isClosing = false
 
     /// May take a while: macOS can ask for access first. Call it in the background.
@@ -43,6 +44,7 @@ final class FolderPanel: NSPanel {
         isOpaque = false; backgroundColor = .clear; hidesOnDeactivate = false; isReleasedWhenClosed = false
         animationBehavior = .none; appearance = NSAppearance(named: .vibrantDark)
         collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .fullScreenAuxiliary]
+        title = root.name // Never shown, but VoiceOver says it.
         page = makePage(contents)
         setContentSize(page.frame.size)
         frost.frame = page.frame; frost.autoresizingMask = [.width, .height]
@@ -60,8 +62,10 @@ final class FolderPanel: NSPanel {
 
     private func makePage(_ contents: Result<[URL], Error>) -> NSView {
         var files: [URL] = [], problem: String?
-        do { files = try contents.get() } catch { problem = "Notch Dock can't open this folder.\nAllow it in System Settings > Privacy & Security > Files & Folders." }
-        if files.isEmpty && problem == nil { problem = "No items" }
+        do { files = try contents.get() }
+        catch CocoaError.fileReadNoPermission { problem = "Notch Dock can't open this folder.\nAllow it in System Settings > Privacy & Security > Files & Folders." }
+        catch { problem = error.localizedDescription }
+        if files.isEmpty && problem == nil { problem = Self.empty }
 
         let cell = Self.cell, columns = Self.columns, inset = Self.inset, header = trail.isEmpty ? 0 : Self.header
         let shown = files.prefix(Self.limit), more = files.count - shown.count
@@ -83,7 +87,7 @@ final class FolderPanel: NSPanel {
         if let problem {
             let l = NSTextField(wrappingLabelWithString: problem)
             l.alignment = .center; l.textColor = .secondaryLabelColor
-            l.frame = NSRect(x: 12, y: files.isEmpty && (try? contents.get()) != nil ? 24 : 8, width: grid.frame.width - 24, height: 50)
+            l.frame = NSRect(x: 12, y: problem == Self.empty ? 24 : 8, width: grid.frame.width - 24, height: 50)
             grid.addSubview(l)
         }
         let scroll = NSScrollView(frame: NSRect(x: inset, y: inset, width: width - 2 * inset, height: height - header - 2 * inset))
@@ -124,17 +128,17 @@ final class FolderPanel: NSPanel {
     func open(_ url: URL) {
         guard !isLoading else { return }
         let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        if v?.isDirectory == true && v?.isPackage != true { trail.append(url); load(forward: true) }
+        if v?.isDirectory == true && v?.isPackage != true { trail.append(url); offsets.append(grid.visibleRect.origin); load(forward: true) }
         else { NSWorkspace.shared.open(url); dismiss() }
     }
     func openInFinder() { NSWorkspace.shared.open(trail.last ?? root.url); dismiss() }
-    @objc private func goBack() { if !trail.isEmpty, !isLoading { let from = trail.removeLast(); load(forward: false, select: from) } }
+    @objc private func goBack() { if !trail.isEmpty, !isLoading { let from = trail.removeLast(); load(forward: false, select: from, at: offsets.removeLast()) } }
 
     /// Shows the last folder of the trail. A folder grows out of its icon, and shrinks back into it.
-    private func load(forward: Bool, select: URL? = nil) {
+    private func load(forward: Bool, select: URL? = nil, at offset: NSPoint? = nil) {
         loads += 1; isLoading = true
         let icon = forward ? views.first { $0.url == trail.last }.map(center) : nil
-        let load = loads, stack = trail.last.map { Stack.folder($0) } ?? root, order = order, byKey = selected != nil || select != nil
+        let load = loads, stack = trail.last.map { Stack.folder($0) } ?? root, order = order, byKey = selected != nil
         DispatchQueue.global(qos: .userInitiated).async {
             let contents = Self.contents(stack, order)
             DispatchQueue.main.async { [self] in
@@ -145,15 +149,17 @@ final class FolderPanel: NSPanel {
                 let new = page, size = new.frame.size, home = select.flatMap { s in views.firstIndex { $0.url == s } }
                 new.setFrameOrigin(NSPoint(x: 0, y: frost.bounds.height - size.height))
                 frost.addSubview(new)
-                if byKey { choose(home ?? 0) } else if let home { views[home].scrollToVisible(views[home].bounds) }
+                if let offset { grid.scroll(offset) } // As it was left.
+                if byKey { choose(home ?? 0, gliding: false) }
                 // Both pages hang from the top, so their distance to it is what they share.
                 let from = icon ?? home.map { center(views[$0]) } ?? NSPoint(x: size.width / 2, y: 0)
                 zoom(forward ? new : old, about: from, out: !forward)
                 fade(forward ? old : new, out: forward)
                 NSAnimationContext.runAnimationGroup({
-                    $0.duration = 0.25; $0.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    $0.duration = reduceMotion ? 0 : 0.25; $0.timingFunction = Self.easing
                     animator().setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
-                }, completionHandler: { old.removeFromSuperview(); self.invalidateShadow() })
+                }, completionHandler: { self.invalidateShadow() })
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { old.removeFromSuperview() }
             }
         }
     }
@@ -163,20 +169,21 @@ final class FolderPanel: NSPanel {
         let p = page.convert(NSPoint(x: v.icon.frame.midX, y: v.icon.frame.midY), from: v)
         return NSPoint(x: p.x, y: min(max(page.bounds.height - p.y, 0), page.bounds.height))
     }
+    private static let easing = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1)
     private func zoom(_ page: NSView, about p: NSPoint, out: Bool) {
         guard let layer = page.layer, !reduceMotion else { return fade(page, out: out) }
         let y = page.bounds.height - p.y
         let small = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(p.x, y, 0), 0.1, 0.1, 1), -p.x, -y, 0)
         let a = CABasicAnimation(keyPath: "transform")
-        a.fromValue = out ? CATransform3DIdentity : small; a.toValue = out ? small : CATransform3DIdentity
-        a.duration = 0.25; a.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1)
+        a.fromValue = out ? layer.onScreen("zoom")?.transform ?? CATransform3DIdentity : small; a.toValue = out ? small : CATransform3DIdentity
+        a.duration = 0.25; a.timingFunction = Self.easing
         a.fillMode = .forwards; a.isRemovedOnCompletion = !out
         layer.add(a, forKey: "zoom")
         fade(page, out: out)
     }
     private func fade(_ page: NSView, out: Bool) {
         let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = out ? 1 : 0; a.toValue = out ? 0 : 1; a.duration = 0.18
+        a.fromValue = out ? page.layer?.onScreen("fade")?.opacity ?? 1 : 0; a.toValue = out ? 0 : 1; a.duration = 0.18
         a.fillMode = .forwards; a.isRemovedOnCompletion = !out
         page.layer?.add(a, forKey: "fade")
     }
@@ -186,7 +193,7 @@ final class FolderPanel: NSPanel {
     func show(under icon: NSRect, on screen: NSScreen) {
         let x = min(max(icon.midX - frame.width / 2, screen.frame.minX + 8), screen.frame.maxX - frame.width - 8)
         setFrameOrigin(NSPoint(x: x, y: icon.minY - frame.height - 4))
-        origin = NSPoint(x: icon.midX - frame.minX, y: icon.midY - frame.minY)
+        origin = NSPoint(x: icon.midX - frame.minX, y: icon.midY - frame.maxY) // From the top, which stays put when the height changes.
         hasShadow = false // Until it has its final shape.
         makeKeyAndOrderFront(nil); makeFirstResponder(nil)
         animate(opening: true) { [weak self] in if self?.isClosing == false { self?.hasShadow = true } }
@@ -204,12 +211,13 @@ final class FolderPanel: NSPanel {
     /// Grows out of the middle of the icon, or shrinks back into it.
     private func animate(opening: Bool, then: @escaping () -> Void) {
         guard let layer = frost.layer else { return then() }
+        let origin = NSPoint(x: origin.x, y: frame.height + origin.y), now = layer.onScreen("open") // Closed while still opening.
         var small = CATransform3DMakeTranslation(origin.x, origin.y, 0)
         small = CATransform3DScale(small, 0.06, 0.06, 1)
         small = CATransform3DTranslate(small, -origin.x, -origin.y, 0)
         let grow = CABasicAnimation(keyPath: "transform"), fade = CABasicAnimation(keyPath: "opacity"), both = CAAnimationGroup()
-        grow.fromValue = opening ? small : CATransform3DIdentity; grow.toValue = opening ? CATransform3DIdentity : small
-        fade.fromValue = opening ? 0 : 1; fade.toValue = opening ? 1 : 0
+        grow.fromValue = opening ? small : now?.transform ?? CATransform3DIdentity; grow.toValue = opening ? CATransform3DIdentity : small
+        fade.fromValue = opening ? 0 : now?.opacity ?? 1; fade.toValue = opening ? 1 : 0
         both.animations = reduceMotion ? [fade] : [grow, fade]
         both.duration = opening ? 0.28 : 0.18
         both.timingFunction = opening ? CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1) : CAMediaTimingFunction(name: .easeIn)
@@ -222,16 +230,21 @@ final class FolderPanel: NSPanel {
 
     // MARK: Keyboard
 
-    private func choose(_ i: Int) {
+    private func choose(_ i: Int, gliding: Bool = true) {
         let i = min(max(i, 0), views.count - 1), v = views[i]
         selected = i
         grid.highlight(v.frame)
-        v.scrollToVisible(v.bounds.insetBy(dx: 0, dy: -8))
+        NSAnimationContext.runAnimationGroup {
+            $0.allowsImplicitAnimation = gliding && !reduceMotion; $0.duration = $0.allowsImplicitAnimation ? 0.12 : 0
+            v.scrollToVisible(v.bounds.insetBy(dx: 0, dy: -8))
+        }
         NSAccessibility.post(element: v, notification: .focusedUIElementChanged)
         backButton?.contentTintColor = i == 0 ? .controlAccentColor : .secondaryLabelColor // Lit while Left goes back.
         if isPreviewing { QLPreviewPanel.shared().reloadData() }
     }
+    override var accessibilityFocusedUIElement: Any? { selected.map { views[$0] } ?? super.accessibilityFocusedUIElement }
     override func keyDown(with event: NSEvent) {
+        guard !isClosing else { return }
         let command = event.modifierFlags.contains(.command), now = selected
         switch event.keyCode {
         case 53: dismiss() // Escape
@@ -245,7 +258,7 @@ final class FolderPanel: NSPanel {
         case 123: choose((now ?? 1) - 1)
         case 124: choose((now ?? -1) + 1)
         case 126: if let now, now >= Self.columns { choose(now - Self.columns) } else { choose(now ?? 0) }
-        case 125: choose(now.map { $0 + Self.columns } ?? 0)
+        case 125: if let now { if now / Self.columns < (views.count - 1) / Self.columns { choose(now + Self.columns) } } else { choose(0) }
         case 115: choose(0) // Home
         case 119: choose(views.count - 1) // End
         default:
@@ -324,7 +337,7 @@ class TileView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     func open() {}
     override func accessibilityPerformPress() -> Bool { open(); return true }
-    override func mouseDown(with e: NSEvent) { pressedAt = e.locationInWindow }
+    override func mouseDown(with e: NSEvent) { if e.clickCount == 1 { pressedAt = e.locationInWindow } } // A double click must not also open what appears under the pointer.
     override func mouseUp(with e: NSEvent) { if pressedAt != nil, bounds.contains(convert(e.locationInWindow, from: nil)) { open() }; pressedAt = nil }
 }
 
