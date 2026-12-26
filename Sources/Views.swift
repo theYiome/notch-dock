@@ -3,7 +3,7 @@ import AppKit
 let debug = CommandLine.arguments.contains("--debug")
 let slot: CGFloat = 28, iconSize: CGFloat = 24, notchGap: CGFloat = 4, edgeGap: CGFloat = 22
 let pad: CGFloat = 4                                   // Frosted background beyond the outer icons.
-let dimmedAlpha: CGFloat = 0.6                        // In full screen, until the pointer comes to the top.
+let dimmedAlpha: CGFloat = 0.7                        // In full screen, until the pointer comes to the top.
 let graceSide: CGFloat = 22, graceBelow: CGFloat = 3, graceAbove: CGFloat = 2 // Invisible clickable margin.
 let dividerGap: CGFloat = 10                           // Extra room between the apps and the folders.
 let menusReach: CGFloat = 900                          // How far from the left edge an app's menus may extend.

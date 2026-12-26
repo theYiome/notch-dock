@@ -56,12 +56,11 @@ final class StatusView: NSView {
 }
 private extension NSPoint { var rect: NSRect { NSRect(origin: self, size: .zero) } }
 
-/// Points to the next desktop on one side, with the icons of the apps there.
+/// Points to the next desktop on one side, with the icons of the apps there. Just the arrow if it has no windows.
 final class PeekView: NSView {
     var apps: [pid_t]?, onLeft = true
     private let size: CGFloat = 18, step: CGFloat = 21, arrow: CGFloat = 13
-    private var count: Int { min(3, max(1, apps?.count ?? 0)) }
-    var idealWidth: CGFloat { arrow + CGFloat(count) * step }
+    var idealWidth: CGFloat { arrow + CGFloat(min(3, apps?.count ?? 0)) * step }
 
     override func draw(_ dirty: NSRect) {
         guard let apps else { return }
@@ -70,10 +69,6 @@ final class PeekView: NSView {
         tip.move(to: NSPoint(x: x0, y: bounds.midY + 5)); tip.line(to: NSPoint(x: x1, y: bounds.midY)); tip.line(to: NSPoint(x: x0, y: bounds.midY - 5))
         tip.lineWidth = 1.8; tip.lineCapStyle = .round; tip.lineJoinStyle = .round
         NSColor.white.setStroke(); tip.stroke()
-        if apps.isEmpty { // A desktop without windows.
-            let r = NSRect(x: place(arrow + 1, size - 2), y: bounds.midY - 5.5, width: size - 2, height: 11), o = NSBezierPath(roundedRect: r.insetBy(dx: 0.6, dy: 0.6), xRadius: 2.5, yRadius: 2.5)
-            o.lineWidth = 1.2; NSColor.white.withAlphaComponent(0.7).setStroke(); o.stroke()
-        }
         for (i, pid) in apps.prefix(3).enumerated() {
             NSRunningApplication(processIdentifier: pid)?.icon?.draw(in: NSRect(x: place(arrow + CGFloat(i) * step, size), y: bounds.midY - size / 2, width: size, height: size))
         }
