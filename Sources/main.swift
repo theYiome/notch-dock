@@ -10,7 +10,7 @@ struct Entry { var name: String, icon: NSImage?, url: URL?, app: NSRunningApplic
 final class Bar {
     let left = Strip(), right = Strip(), quiet = QuietBar()
     var strips: [Strip] { [left, right] }
-    var barLastSeen = Date.distantPast, menusInUse = false, isFullScreen = false, lastKey = ""
+    var barLastSeen = Date.distantPast, menusInUse = false, isFullScreen = false, isDimmed = false, lastKey = ""
     func hide() { strips.forEach { $0.fadeOut() }; lastKey = "" }
 }
 
@@ -200,7 +200,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             watch = watch || inBar || bar.menusInUse
         }
         if changed { render() }
-        dimStrips()
+        dimStrips(pointerOnly: true)
         // Mouse moves over our own icons or an open menu aren't reported, so check until the pointer has left.
         if watch {
             if pointerTimer == nil { pointerTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.pointerMoved() } }
@@ -208,12 +208,15 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     /// In full screen the icons step back until the pointer comes to the top or something of ours is open.
-    private func dimStrips() {
+    /// On a mere move of the pointer, nothing is looked up again unless it makes a difference.
+    private func dimStrips(pointerOnly: Bool = false) {
         let p = NSEvent.mouseLocation
         for screen in NSScreen.screens {
             guard let bar = bars[number(screen)] else { continue }
             let g = geometry(screen), inBar = p.y >= g.barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p)
             let dimmed = bar.isFullScreen && !inBar && !dragging && panel == nil
+            if pointerOnly && dimmed == bar.isDimmed { continue }
+            bar.isDimmed = dimmed
             bar.strips.forEach { $0.isDimmed = dimmed }
             // macOS shows its own time and battery once the pointer is at the top.
             guard dimmed, !bar.lastKey.isEmpty else { bar.quiet.hide(); continue }
