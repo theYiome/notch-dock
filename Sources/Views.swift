@@ -245,6 +245,14 @@ final class Strip: NSPanel {
         if on, isVisible { catcher.setFrame(frame, display: false); catcher.orderFrontRegardless() } else { catcher.orderOut(nil) }
     }
     private var catching = false, isLeaving = false, fades = 0
+    /// Quieter, but still there.
+    var isDimmed = false {
+        didSet {
+            guard isDimmed != oldValue, isVisible, !isLeaving else { return }
+            NSAnimationContext.runAnimationGroup { $0.duration = isDimmed ? 0.4 : 0.15; animator().alphaValue = shownAlpha }
+        }
+    }
+    private var shownAlpha: CGFloat { isDimmed ? 0.6 : 1 }
     /// Out of the way for the mouse at once, for the eye a moment later.
     func fadeOut() {
         guard isVisible, !isLeaving else { return }
@@ -253,13 +261,13 @@ final class Strip: NSPanel {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; animator().alphaValue = 0 }, completionHandler: { if self.isLeaving && fade == self.fades { self.orderOut(nil); self.isLeaving = false } })
     }
     func fadeIn() {
-        let wasLeaving = isLeaving
+        let appears = !isVisible || isLeaving
         isLeaving = false; ignoresMouseEvents = catching
         if !isVisible { alphaValue = 0 }
         orderFrontRegardless()
         if catching { catchDrags(true) } // Follows a strip that appeared or changed size meanwhile.
         FixedLayer.add(self)
-        if alphaValue < 1 || wasLeaving { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 } }
+        if appears { NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = shownAlpha } }
     }
     private let marker = CALayer()
     var iconIds: [String] = [], stacks: [Stack] = [] // Left to right.

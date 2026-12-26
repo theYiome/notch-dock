@@ -16,6 +16,14 @@ enum FixedLayer {
         _ = show(conn, [NSNumber(value: s)] as CFArray)
         return s
     }()
+    /// Whether a screen is showing a full-screen app. False if the call disappears.
+    static func isFullScreen(_ display: CGDirectDisplayID) -> Bool {
+        guard let copy = load("SLSCopyManagedDisplaySpaces", (@convention(c) (Int32) -> Unmanaged<CFArray>?).self),
+              let all = copy(conn)?.takeRetainedValue() as? [[String: Any]] else { return false }
+        let id = CGDisplayCreateUUIDFromDisplayID(display).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+        let mine = all.first { $0["Display Identifier"] as? String == id } ?? all.first // One entry for all, if the screens share their desktops.
+        return (mine?["Current Space"] as? [String: Any])?["type"] as? Int == 4
+    }
     static func add(_ w: NSWindow) {
         guard let space, let move = load("SLSSpaceAddWindowsAndRemoveFromSpaces", (@convention(c) (Int32, UInt64, CFArray, Int32) -> Int32).self) else { return }
         _ = move(conn, space, [NSNumber(value: w.windowNumber)] as CFArray, 7)

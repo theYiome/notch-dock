@@ -10,7 +10,7 @@ struct Entry { var name: String, icon: NSImage?, url: URL?, app: NSRunningApplic
 final class Bar {
     let left = Strip(), right = Strip()
     var strips: [Strip] { [left, right] }
-    var barLastSeen = Date.distantPast, menusInUse = false, lastKey = ""
+    var barLastSeen = Date.distantPast, menusInUse = false, isFullScreen = false, lastKey = ""
     func hide() { strips.forEach { $0.fadeOut() }; lastKey = "" }
 }
 
@@ -52,7 +52,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         // While one of our menus is open, these monitors would take the pointer's moves away from it.
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(false) }
-        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(true) }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(true); self?.pointerMoved() }
         watchPointer(true)
         changed()
     }
@@ -139,8 +139,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         set { prefs.set(newValue, forKey: "showTrash") }
     }
     private var pins: [DockPins.Pin] = [], badges: [String: String] = [:]
-    private var lastTrashFull = Files.trashIsFull, panel: FolderPanel?, openStack: Stack?, panelRequest = 0
-    private var springTarget: String?, dragging = false
+    private var lastTrashFull = Files.trashIsFull, openStack: Stack?, panelRequest = 0
+    private var springTarget: String?
+    private var panel: FolderPanel? { didSet { dimStrips() } }
+    private var dragging = false { didSet { dimStrips() } }
 
     /// Where things are on one screen. Without a notch both notch edges are the middle of the screen.
     private struct Geometry { var screen: NSScreen, notchLeft: CGFloat, notchRight: CGFloat, barBottom: CGFloat, barHeight: CGFloat; var hasNotch: Bool { notchLeft < notchRight } }
@@ -197,10 +199,21 @@ final class Controller: NSObject, NSApplicationDelegate {
             watch = watch || inBar || bar.menusInUse
         }
         if changed { render() }
+        dimStrips()
         // Mouse moves over our own icons or an open menu aren't reported, so check until the pointer has left.
         if watch {
             if pointerTimer == nil { pointerTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.pointerMoved() } }
         } else { pointerTimer?.invalidate(); pointerTimer = nil }
+    }
+
+    /// In full screen the icons step back until the pointer comes to the top or something of ours is open.
+    private func dimStrips() {
+        let p = NSEvent.mouseLocation
+        for screen in NSScreen.screens {
+            guard let bar = bars[number(screen)] else { continue }
+            let inBar = p.y >= geometry(screen).barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p)
+            bar.strips.forEach { $0.isDimmed = bar.isFullScreen && !inBar && !dragging && panel == nil }
+        }
     }
 
     private func menuIsOpen(on s: NSScreen, leftOf x: CGFloat) -> Bool {
@@ -217,6 +230,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     private func render() {
         let screens = NSScreen.screens, now = Set(screens.map(number))
         for (id, b) in bars where !now.contains(id) { b.strips.forEach { $0.orderOut(nil) }; bars[id] = nil }
+        for s in screens { bar(s).isFullScreen = FixedLayer.isFullScreen(number(s)) }
+        dimStrips()
         for s in screens { render(bar(s), geometry(s)) }
     }
 
