@@ -61,7 +61,7 @@ final class SlotView: NSView, NSDraggingSource {
     var windows: Int? { didSet { if windows.map({ min(3, $0) }) != oldValue.map({ min(3, $0) }) { drawDots() } } } // nil: closed.
     var text: String?, isNew = true // New until first shown: starts in its final state.
     var tile = NSRect.zero { didSet { place() } } // The visible part; the rest of the view is clickable margin.
-    private let highlight = CALayer(), icon = CALayer(), dots = CALayer(), badgeLayer = CALayer(), outline = CALayer()
+    private let highlight = CALayer(), icon = CALayer(), dots = CALayer(), badgeLayer = CALayer(), outline = CALayer(), fill = CALayer()
     private(set) var active = false
     var onHover: () -> Void = {}, onClick: (NSEvent.ModifierFlags) -> Void = { _ in }, onMenu: (SlotView) -> Void = { _ in }
 
@@ -69,8 +69,9 @@ final class SlotView: NSView, NSDraggingSource {
         super.init(frame: .zero)
         wantsLayer = true
         outline.borderWidth = 1; outline.cornerRadius = 7; outline.cornerCurve = .continuous; outline.opacity = 0
+        fill.cornerRadius = 7; fill.cornerCurve = .continuous; fill.opacity = 0
         highlight.backgroundColor = NSColor.white.withAlphaComponent(0.25).cgColor; highlight.cornerRadius = 7; highlight.cornerCurve = .continuous; highlight.opacity = 0
-        for l in [highlight, icon, dots, badgeLayer, outline] { layer?.addSublayer(l) }
+        for l in [fill, highlight, icon, dots, badgeLayer, outline] { layer?.addSublayer(l) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
@@ -79,17 +80,20 @@ final class SlotView: NSView, NSDraggingSource {
 
     func setName(_ name: String) { if toolTip != name { toolTip = name; setAccessibilityLabel(name) } }
 
-    /// Fades the outline in or out.
+    /// Fades the outline, and the softer fill behind the icon, in or out.
     func setActive(_ on: Bool) {
-        effectiveAppearance.performAsCurrentDrawingAppearance { outline.borderColor = NSColor.controlAccentColor.cgColor }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            outline.borderColor = NSColor.controlAccentColor.cgColor
+            fill.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.45).cgColor
+        }
         guard on != active else { return }
         active = on
-        outline.fade(to: on ? 1 : 0)
+        for l in [outline, fill] { l.fade(to: on ? 1 : 0) }
     }
     private func place() {
         // Bottom to top: 2.5 margin, 3 dot, 2 gap, 20 icon artwork (24 with its own border), 2.5 margin.
         CALayer.still {
-            outline.frame = tile.insetBy(dx: 1, dy: 0); highlight.frame = outline.frame
+            outline.frame = tile.insetBy(dx: 1, dy: 0); highlight.frame = outline.frame; fill.frame = outline.frame
             icon.bounds.size = NSSize(width: iconSize, height: iconSize) // Not `frame`, which would be off while pressed.
             icon.position = NSPoint(x: tile.midX, y: hasDots ? tile.minY + 5.5 + iconSize / 2 : tile.midY)
             dots.frame = NSRect(x: tile.minX, y: tile.minY + 2, width: tile.width, height: 4)
