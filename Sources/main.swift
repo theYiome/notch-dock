@@ -197,7 +197,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         return list.contains { w in
             guard w[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)), w[kCGWindowOwnerPID as String] as? pid_t != getpid(),
                   let d = w[kCGWindowBounds as String] as? NSDictionary, let b = CGRect(dictionaryRepresentation: d) else { return false }
-            return b.minX >= s.frame.minX && b.minX < x && b.minY >= top - 5 && b.minY < top + 60
+            return b.maxX > s.frame.minX && b.minX < x && b.maxY > top && b.minY < top + 60 // The window can start above the screen.
         }
     }
 
