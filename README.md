@@ -24,7 +24,7 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 | Return | Open; folders open in place, and the last item opens the folder in Finder |
 | Left on the first item, or Command-Up | Back to the folder before; the arrow at the top left lights up when Left does this |
 | Tab, Shift-Tab | Next or previous pinned folder |
-| Command-Delete | Move to Trash |
+| Command-Delete | Move to Trash; a disk is ejected |
 | Escape | Close |
 
 ## Install
@@ -39,7 +39,7 @@ cd notch-dock
 
 This builds the app on your Mac, puts it in `/Applications`, changes the settings below, restarts the Dock and opens Notch Dock. The first launch adds it to your login items. To update, run `git pull && ./install.sh`; settings you changed back yourself stay that way.
 
-macOS asks for access the first time you open a folder such as Downloads. It asks once: the installer makes a certificate for your Mac and signs every update with it, so macOS keeps the permissions. The certificate is in `~/Library/Application Support/Notch Dock/signing.keychain-db`, apart from your own keychain. Programs running under your account could use it to pass as Notch Dock, so if that worries you, don't allow Accessibility.
+macOS asks for access the first time you open a folder such as Downloads. It asks once: the installer makes a certificate for your Mac and signs every update with it, so macOS keeps the permissions. The certificate is in `~/Library/Application Support/Notch Dock/signing.keychain-db`, apart from your own keychain. Programs running under your account could use it to pass as Notch Dock and use what you allowed it: your folders, Finder and Accessibility. If that worries you, don't allow Accessibility, which gives the most.
 
 ### What it changes in macOS
 
@@ -59,7 +59,7 @@ To install only the app and leave every setting alone, use `./install.sh --app-o
 ./uninstall.sh
 ```
 
-Removes the app, its login item, preferences and permissions, and puts the settings back to what they were before. A setting you changed yourself since then is left alone. Your pinned apps and folders stay.
+Removes the app, its login item, preferences and permissions, and puts the settings back to what they were before. A setting you changed yourself since then is left alone. Your pinned apps and folders stay. Run it while the app is still in `/Applications`: macOS can't remove the login item and permissions of an app that is gone.
 
 Deleted the folder you installed from? Clone it again and run `./uninstall.sh`; the old values are kept in `~/Library/Application Support/Notch Dock`. To go back to the macOS defaults by hand:
 

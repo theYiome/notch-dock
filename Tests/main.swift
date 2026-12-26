@@ -38,6 +38,10 @@ let inner = a1.appendingPathComponent("inner"); try! FileManager.default.createD
 check(Files.put([a1], in: inner, copy: true).count == 1 && Files.put([a1], in: a1, copy: true).count == 1 && (try! FileManager.default.contentsOfDirectory(atPath: inner.path)).isEmpty, "a folder is never copied into itself")
 let ab = tmp.appendingPathComponent("ab"); try! FileManager.default.createDirectory(at: ab, withIntermediateDirectories: true)
 check(Files.put([a1], in: ab, copy: true).isEmpty, "a folder with a similar name is fine")
+let locked = ab.appendingPathComponent("half/locked"); try! FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+try! FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+check(Files.put([ab.appendingPathComponent("half")], in: b1, copy: true).count == 1 && !FileManager.default.fileExists(atPath: b1.appendingPathComponent("half").path), "a failed copy leaves nothing behind")
+try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
 try? FileManager.default.removeItem(at: tmp)
 let mixed = DockPins.adding(.init(id: "c", url: URL(fileURLWithPath: "/c.app")), name: "c", to: base) // spacer, a.b, c
 let swapped = DockPins.arranged(["c", "a.b"], in: mixed)

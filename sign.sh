@@ -30,6 +30,7 @@ C
 fi
 security unlock-keychain -p $password "$keys"
 id=$(security find-certificate -Z "$keys" | awk '/SHA-1/ { print $NF; exit }')
+[[ -n $id ]] || { echo "No certificate in $keys"; exit 1 }
 sign() { codesign --force --keychain "$keys" --sign "$id" "$1" }
 if ! sign "$1" 2>/dev/null; then
     # Older versions of macOS only look in keychains on your list, so ours is on it while signing.

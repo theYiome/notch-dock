@@ -73,7 +73,14 @@ enum Files {
             let target = freeName(for: file.lastPathComponent, in: folder)
             func disk(_ u: URL) -> NSObject? { try? u.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject }
             do {
-                if copy || disk(file) == nil || disk(file) != disk(folder) { try FileManager.default.copyItem(at: file, to: target) }
+                if copy || disk(file) == nil || disk(file) != disk(folder) {
+                    do { try FileManager.default.copyItem(at: file, to: target) }
+                    catch {
+                        // Half a copy is no use. A file someone else put there at the same moment stays.
+                        if (error as? CocoaError)?.code != .fileWriteFileExists { try? FileManager.default.removeItem(at: target) }
+                        throw error
+                    }
+                }
                 else { try FileManager.default.moveItem(at: file, to: target) }
                 return nil
             } catch { return error }
