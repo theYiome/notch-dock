@@ -164,6 +164,7 @@ final class FolderPanel: NSPanel {
         both.animations = reduceMotion ? [fade] : [grow, fade]
         both.duration = opening ? 0.28 : 0.18
         both.timingFunction = opening ? CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1) : CAMediaTimingFunction(name: .easeIn)
+        if !reduceMotion { fade.duration = both.duration * 0.35; fade.beginTime = opening ? 0 : both.duration * 0.65; fade.fillMode = .both } // See-through only while small.
         both.fillMode = .both; both.isRemovedOnCompletion = opening
         CATransaction.begin(); CATransaction.setCompletionBlock(then)
         layer.add(both, forKey: "open")
