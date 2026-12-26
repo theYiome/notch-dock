@@ -50,6 +50,17 @@ final class Controller: NSObject, NSApplicationDelegate {
             prefs.set(true, forKey: "registeredLogin")
             if SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
         }
+        // While one of our menus is open, these monitors would take the pointer's moves away from it.
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(false) }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.watchPointer(true) }
+        watchPointer(true)
+        changed()
+    }
+
+    private func watchPointer(_ on: Bool) {
+        [moveMonitor, dragMonitor].forEach { if let m = $0 { NSEvent.removeMonitor(m) } }
+        moveMonitor = nil; dragMonitor = nil
+        guard on else { return }
         // Watching the pointer needs no permission. Clicks and keys are not observed.
         dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
             // The drag pasteboard changes only when something is really being dragged, not on selecting or resizing.
@@ -59,7 +70,6 @@ final class Controller: NSObject, NSApplicationDelegate {
         moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
             if self?.pointerTimer == nil { self?.pointerMoved() } // Otherwise the timer is already checking.
         }
-        changed()
     }
 
     @objc private func changed() {
@@ -101,11 +111,11 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func readBadges() {
-        guard DockMenu.available else { badges = [:]; return }
+        guard Access.allowed else { badges = [:]; return }
         guard !readingBadges else { return }
         readingBadges = true
-        DockMenu.queue.async { [weak self] in
-            let now = DockMenu.badges()
+        Access.queue.async { [weak self] in
+            let now = Access.badges()
             DispatchQueue.main.async { self?.readingBadges = false; if let self, self.badges != now { self.badges = now; self.render() } }
         }
     }
@@ -590,7 +600,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var openedAt = Date.distantPast
     /// Minimizes the front window if we may, otherwise hides the app, which needs no permission. The next click brings it back.
     private func putAway(_ app: NSRunningApplication) {
-        DockMenu.queue.async { if !Windows.minimizeFront(of: app.processIdentifier) { DispatchQueue.main.async { app.hide() } } }
+        Access.queue.async { if !Windows.minimizeFront(of: app.processIdentifier) { DispatchQueue.main.async { app.hide() } } }
     }
 
     private func hideOthers(than app: NSRunningApplication?) {
@@ -626,44 +636,26 @@ final class Controller: NSObject, NSApplicationDelegate {
         return m
     }
 
-    /// The app's real Dock menu if we may read it, otherwise our own.
+    /// Opens right on the press, so holding, dragging to an item and letting go works too.
     private func showMenu(_ id: String, _ e: Entry, from view: SlotView) {
         dismissPanel()
-        guard DockMenu.available, let url = e.url else { view.popUp(ownMenu(id, e)); return }
-        DockMenu.queue.async { [weak self] in
-            let start = Date()
-            let items = DockMenu.read(url)
-            if debug { print("MENU", id, items?.count ?? -1, "option-only:", (items ?? []).filter(\.alternate).map(\.title), "read ms", Int(Date().timeIntervalSince(start) * 1000)); fflush(stdout) }
-            DispatchQueue.main.async {
-                guard let self, view.window != nil else { if debug { print("MENU view gone"); fflush(stdout) }; return }
-                view.popUp(items.map { self.mirroredMenu($0, id, e, url) } ?? self.ownMenu(id, e))
-            }
-        }
+        view.popUp(menu(id, e))
     }
 
-    private func mirroredMenu(_ items: [DockMenu.Entry], _ id: String, _ e: Entry, _ url: URL) -> NSMenu {
-        func build(_ items: [DockMenu.Entry]) -> NSMenu {
-            let m = NSMenu()
-            m.autoenablesItems = false
-            for i in items {
-                if i.title.isEmpty { m.addItem(.separator()); continue }
-                let item = Item(i.title, on: i.checked) { DockMenu.queue.async { DockMenu.choose(i, in: url) } }
-                item.isEnabled = i.enabled
-                if i.alternate { item.isAlternate = true; item.keyEquivalentModifierMask = .option }
-                if !i.children.isEmpty { item.submenu = build(i.children) }
-                m.addItem(item)
-            }
-            return m
-        }
-        let m = build(items), recent = RecentFiles.urls(for: id)
-        if !recent.contains(where: { u in items.contains { $0.title == u.lastPathComponent } }) { addRecent(recent, to: m, url) } // Some apps list them already.
-        addSettings(to: m)
-        return m
-    }
-
-    private func ownMenu(_ id: String, _ e: Entry) -> NSMenu {
+    private func menu(_ id: String, _ e: Entry) -> NSMenu {
         let m = NSMenu()
         if e.app == nil { m.addItem(Item("Open") { [weak self] in self?.open(e) }) }
+        if let app = e.app {
+            let (windows, commands) = Access.menuItems(of: app.processIdentifier)
+            for w in windows {
+                let i = Item(w.title.count > 50 ? w.title.prefix(49) + "…" : w.title, on: w.isMain && !w.isMinimized) { app.unhide(); Access.show(w); app.activate() }
+                if w.isMinimized { i.state = .mixed; i.mixedStateImage = NSImage(systemSymbolName: "diamond.fill", accessibilityDescription: "Minimized")?.withSymbolConfiguration(.init(pointSize: 7, weight: .regular)) } // As in the Dock.
+                m.addItem(i)
+            }
+            if !windows.isEmpty { m.addItem(.separator()) }
+            for c in commands { m.addItem(Item(c.title) { app.activate(); Access.run(c) }) }
+            if !commands.isEmpty { m.addItem(.separator()) }
+        }
         if let url = e.url {
             addRecent(RecentFiles.urls(for: id), to: m, url)
             m.addItem(Item("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
@@ -677,6 +669,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         if let app = e.app {
             m.addItem(.separator())
+            if (windowCounts[app.processIdentifier] ?? 0) > 0 { m.addItem(Item("Show All Windows") { [weak self] in self?.open(e) { _ in Windows.showAll() } }) }
             m.addItem(Item(app.isHidden ? "Show" : "Hide") { if app.isHidden { app.unhide() } else { app.hide() } })
             addAlternate(Item("Hide Others") { [weak self] in
                 self?.open(e) { self?.hideOthers(than: $0) }
@@ -714,8 +707,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         sub.addItem(.separator())
         let login = SMAppService.mainApp.status == .enabled
         sub.addItem(Item("Open at Login", on: login) { if login { try? SMAppService.mainApp.unregister() } else { try? SMAppService.mainApp.register() } })
-        if !DockMenu.available {
-            sub.addItem(Item("Allow Full App Menus…") { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) })
+        if !Access.allowed {
+            sub.addItem(Item("Allow Windows and Badges…") { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) })
         }
         sub.addItem(Item("Quit Notch Dock") { NSApp.terminate(nil) })
         let parent = NSMenuItem(title: "Notch Dock", action: nil, keyEquivalent: "")

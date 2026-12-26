@@ -37,6 +37,14 @@ enum Windows {
         }
     }
 
+    /// Mission Control for the front app, like the Dock's Show All Windows. A private call; without it nothing happens.
+    static func showAll() {
+        guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockSendNotification") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { // The app has to be in front first.
+            unsafeBitCast(f, to: (@convention(c) (CFString, Int32) -> Void).self)("com.apple.expose.front.awake" as CFString, 0)
+        }
+    }
+
     /// Minimizes the window in use. False if it can't be done, which is always so without the Accessibility permission.
     static func minimizeFront(of pid: pid_t) -> Bool {
         guard AXIsProcessTrusted() else { return false }

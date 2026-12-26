@@ -10,7 +10,7 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 - Folders and Recents open in a panel that grows out of the icon. Drag files in and out, or drop a folder between two icons to pin it.
 - Works on every screen that has a menu bar.
 - Gets out of the way when you reach for an app's menus.
-- Works without the Accessibility permission. If you allow it, you also get each app's full Dock menu on right-click, unread badges, and real minimizing (see below).
+- Works without the Accessibility permission. If you allow it, you also get an app's windows and "New…" commands on right-click, unread badges, and real minimizing (see below).
 
 ## Keys in a folder panel
 
@@ -74,10 +74,10 @@ Everything on this page works without the Accessibility permission, except:
 | | Without | With Accessibility |
 |---|---|---|
 | Click the app in use | Hides the app with all its windows | Minimizes its front window |
-| Right-click an app | Notch Dock's own menu | The app's full Dock menu |
+| Right-click an app | Recent files, pinning, hide, quit | Also its windows on this desktop and its "New…" commands (English menus only) |
 | Unread badges | Not shown | Shown |
 
-To allow it, right-click an icon and choose Notch Dock > Allow Full App Menus…. It has to be allowed again after each update.
+To allow it, right-click an icon and choose Notch Dock > Allow Windows and Badges…. It has to be allowed again after each update.
 
 The first time you choose Empty Trash, macOS asks whether Notch Dock may control Finder.
 
@@ -85,7 +85,9 @@ The first time you choose Empty Trash, macOS asks whether Notch Dock may control
 
 - The icons show only while the menu bar does, so don't set it to hide always.
 - Changing pins or folders restarts the Dock process, because the Dock only reads its list when it starts.
-- Two features use private macOS calls: counting windows, and staying still while desktops slide. If Apple removes them, the dots disappear and the icons slide along. Nothing else depends on them.
+- Three features use private macOS calls: counting windows, Show All Windows, and staying still while desktops slide. If Apple removes them, the dots disappear, that item does nothing and the icons slide along. Nothing else depends on them.
+
+- Right-click menus don't have the extra items some apps add to their Dock menu, or Assign To. macOS only gives those out by opening the Dock's own menu, which flashes at the Dock's place first.
 
 ## Working on it
 
@@ -100,7 +102,7 @@ The first time you choose Empty Trash, macOS asks whether Notch Dock may control
 | `DockPins.swift` | Reads and writes the normal Dock's lists |
 | `Files.swift` | Moving, copying and trashing files; Recents |
 | `Windows.swift` | Counts and minimizes windows |
-| `DockMenu.swift` | An app's real Dock menu, badges and recent files |
+| `Access.swift` | What needs Accessibility: an app's windows and commands, badges. Also recent files |
 | `FixedLayer.swift` | Keeps the icons still while desktops slide |
 
 `"build/Notch Dock.app/Contents/MacOS/NotchDock" --debug` prints the layout whenever it changes. Quit the installed copy first.

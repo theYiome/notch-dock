@@ -197,12 +197,21 @@ final class FolderPanel: NSPanel {
         hasShadow = false // Until it has its final shape.
         makeKeyAndOrderFront(nil); makeFirstResponder(nil)
         animate(opening: true) { [weak self] in if self?.isClosing == false { self?.hasShadow = true } }
+        watchClicks()
+        // While a file's menu is open, the monitor would take the clicks meant for it.
+        NotificationCenter.default.addObserver(self, selector: #selector(ignoreClicks), name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(watchClicks), name: NSMenu.didEndTrackingNotification, object: nil)
+    }
+    /// A click outside closes the panel.
+    @objc private func watchClicks() {
+        guard !isClosing, monitors.isEmpty else { return }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in self?.dismiss() }) { monitors.append(m) }
     }
+    @objc private func ignoreClicks() { monitors.forEach(NSEvent.removeMonitor); monitors = [] }
     func dismiss() {
         guard !isClosing else { return }
         isClosing = true
-        monitors.forEach(NSEvent.removeMonitor); monitors = []
+        ignoreClicks()
         if isPreviewing { QLPreviewPanel.shared().orderOut(nil) }
         hasShadow = false; ignoresMouseEvents = true
         onClose()
