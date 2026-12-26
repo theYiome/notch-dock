@@ -1,3 +1,5 @@
+<img src="Icon/icon.png" width="128" alt="">
+
 # Notch Dock
 
 Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch and your folders, Recents and Trash right of it, so the normal Dock can stay hidden and the screen is all yours. On a screen without a notch it is one centered dock.
@@ -104,5 +106,6 @@ The first time you choose Empty Trash, macOS asks whether Notch Dock may control
 | `Windows.swift` | Counts and minimizes windows |
 | `Access.swift` | What needs Accessibility: an app's windows and commands, badges. Also recent files |
 | `FixedLayer.swift` | Keeps the icons still while desktops slide |
+| `Icon/draw.swift` | Draws the app icon |
 
 `"build/Notch Dock.app/Contents/MacOS/NotchDock" --debug` prints the layout whenever it changes. Quit the installed copy first.

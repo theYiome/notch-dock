@@ -2,7 +2,7 @@
 # Runs the placement tests and builds "build/Notch Dock.app".
 set -e
 cd "${0:a:h}"; mkdir -p build
-A="build/Notch Dock.app/Contents"; mkdir -p "$A/MacOS"
+A="build/Notch Dock.app/Contents"; mkdir -p "$A/MacOS" "$A/Resources"; cp Icon/AppIcon.icns "$A/Resources/"
 swiftc Sources/{Layout,Windows,DockPins,Files}.swift Tests/main.swift -o build/tests & t=$!
 swiftc -O -swift-version 5 Sources/*.swift -o "$A/MacOS/NotchDock" & b=$!
 wait $t; wait $b
@@ -14,8 +14,9 @@ cat > "$A/Info.plist" <<'P'
 <key>CFBundleIdentifier</key><string>local.notchdock</string>
 <key>CFBundleName</key><string>Notch Dock</string>
 <key>CFBundleExecutable</key><string>NotchDock</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.4</string>
+<key>CFBundleShortVersionString</key><string>2.5</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Shows your downloads and saves files you drop on the Downloads icon.</string>
