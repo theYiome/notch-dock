@@ -11,7 +11,7 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 - Drag to reorder, pin, unpin, or open files with an app. Command-, Option- and Command-Option-click work as in the Dock.
 - Folders and Recents open in a panel that grows out of the icon. Drag files in and out, or drop a folder between two icons to pin it.
 - Works on every screen that has a menu bar.
-- Dims in full screen until you point at the top of the screen.
+- Dims in full screen until you point at the top of the screen, and shows the time and battery meanwhile, since macOS hides them there. Arrows in the corners show which apps are on the next desktop to each side.
 - Gets out of the way when you reach for an app's menus.
 - Works without the Accessibility permission. If you allow it, you also get an app's windows and "New…" commands on right-click, unread badges, and real minimizing (see below).
 
@@ -88,7 +88,7 @@ The first time you choose Empty Trash, macOS asks whether Notch Dock may control
 
 - The icons show only while the menu bar does, so don't set it to hide always.
 - Changing pins or folders restarts the Dock process, because the Dock only reads its list when it starts.
-- Four features use private macOS calls: counting windows, Show All Windows, dimming in full screen, and staying still while desktops slide. If Apple removes them, the dots disappear, that item does nothing, the icons stay bright and slide along. Nothing else depends on them.
+- Four features use private macOS calls: counting windows, Show All Windows, what happens in full screen (dimming, time, battery and the next desktops), and staying still while desktops slide. If Apple removes them, the dots disappear, that item does nothing, full screen looks like a normal desktop and the icons slide along. Nothing else depends on them.
 
 - Right-click menus don't have the extra items some apps add to their Dock menu, or Assign To. macOS only gives those out by opening the Dock's own menu, which flashes at the Dock's place first.
 
@@ -106,7 +106,8 @@ The first time you choose Empty Trash, macOS asks whether Notch Dock may control
 | `Files.swift` | Moving, copying and trashing files; Recents |
 | `Windows.swift` | Counts and minimizes windows |
 | `Access.swift` | What needs Accessibility: an app's windows and commands, badges. Also recent files |
-| `FixedLayer.swift` | Keeps the icons still while desktops slide, notices full screen |
+| `Status.swift` | Time, battery and the next desktops, in full screen |
+| `FixedLayer.swift` | Keeps the icons still while desktops slide, and knows which desktops there are |
 | `Icon/draw.swift` | Draws the app icon |
 
 `"build/Notch Dock.app/Contents/MacOS/NotchDock" --debug` prints the layout whenever it changes. Quit the installed copy first.

@@ -8,7 +8,7 @@ struct Entry { var name: String, icon: NSImage?, url: URL?, app: NSRunningApplic
 
 /// The icons on one screen: on both sides of its notch, or all in the right strip if it has none.
 final class Bar {
-    let left = Strip(), right = Strip()
+    let left = Strip(), right = Strip(), quiet = QuietBar()
     var strips: [Strip] { [left, right] }
     var barLastSeen = Date.distantPast, menusInUse = false, isFullScreen = false, lastKey = ""
     func hide() { strips.forEach { $0.fadeOut() }; lastKey = "" }
@@ -122,6 +122,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private func badge(_ e: Entry) -> String? { e.url.flatMap { badges[$0.standardizedFileURL.path] } }
 
     private func countWindows() {
+        dimStrips() // Keeps the time right.
         if Files.trashIsFull != lastTrashFull { lastTrashFull.toggle(); render() }
         // Changed in the default Dock.
         if let now = DockPins.read(), now != pins { refresh(); return }
@@ -211,8 +212,14 @@ final class Controller: NSObject, NSApplicationDelegate {
         let p = NSEvent.mouseLocation
         for screen in NSScreen.screens {
             guard let bar = bars[number(screen)] else { continue }
-            let inBar = p.y >= geometry(screen).barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p)
-            bar.strips.forEach { $0.isDimmed = bar.isFullScreen && !inBar && !dragging && panel == nil }
+            let g = geometry(screen), inBar = p.y >= g.barBottom - graceBelow && screen.frame.insetBy(dx: 0, dy: -2).contains(p)
+            let dimmed = bar.isFullScreen && !inBar && !dragging && panel == nil
+            bar.strips.forEach { $0.isDimmed = dimmed }
+            // macOS shows its own time and battery once the pointer is at the top.
+            guard dimmed, !bar.lastKey.isEmpty else { bar.quiet.hide(); continue }
+            let from = bar.left.isVisible ? bar.left.frame.minX + graceSide : g.hasNotch ? g.notchLeft - notchGap : bar.right.frame.minX + graceSide
+            let to = bar.right.isVisible ? bar.right.frame.maxX - graceSide : g.notchRight + notchGap
+            bar.quiet.show(besides: min(from, to)...to, y: g.barBottom, height: g.barHeight, on: screen, Desktops(on: number(screen), neighbours: true))
         }
     }
 
@@ -229,10 +236,11 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func render() {
         let screens = NSScreen.screens, now = Set(screens.map(number))
-        for (id, b) in bars where !now.contains(id) { b.strips.forEach { $0.orderOut(nil) }; bars[id] = nil }
-        for s in screens { bar(s).isFullScreen = FixedLayer.isFullScreen(number(s)) }
+        for (id, b) in bars where !now.contains(id) { b.strips.forEach { $0.orderOut(nil) }; b.quiet.close(); bars[id] = nil }
+        for s in screens { bar(s).isFullScreen = Desktops(on: number(s), neighbours: false).isFullScreen }
         dimStrips()
         for s in screens { render(bar(s), geometry(s)) }
+        dimStrips() // Again, now that everything is in its place.
     }
 
     private func render(_ bar: Bar, _ g: Geometry) {

@@ -3,6 +3,7 @@ import AppKit
 let debug = CommandLine.arguments.contains("--debug")
 let slot: CGFloat = 28, iconSize: CGFloat = 24, notchGap: CGFloat = 4, edgeGap: CGFloat = 22
 let pad: CGFloat = 4                                   // Frosted background beyond the outer icons.
+let dimmedAlpha: CGFloat = 0.6                        // In full screen, until the pointer comes to the top.
 let graceSide: CGFloat = 22, graceBelow: CGFloat = 3, graceAbove: CGFloat = 2 // Invisible clickable margin.
 let dividerGap: CGFloat = 10                           // Extra room between the apps and the folders.
 let menusReach: CGFloat = 900                          // How far from the left edge an app's menus may extend.
@@ -252,7 +253,7 @@ final class Strip: NSPanel {
             NSAnimationContext.runAnimationGroup { $0.duration = isDimmed ? 0.4 : 0.15; animator().alphaValue = shownAlpha }
         }
     }
-    private var shownAlpha: CGFloat { isDimmed ? 0.6 : 1 }
+    private var shownAlpha: CGFloat { isDimmed ? dimmedAlpha : 1 }
     /// Out of the way for the mouse at once, for the eye a moment later.
     func fadeOut() {
         guard isVisible, !isLeaving else { return }
@@ -301,7 +302,7 @@ final class Strip: NSPanel {
         CATransaction.commit()
     }
     func clearDrag() { showMarker(before: nil, in: [], false); slots.values.forEach { $0.isDropTarget = false } }
-    private let frost = NSVisualEffectView()
+    private let frost = Strip.makeFrost()
     private var slots: [String: SlotView] = [:]
 
     /// Icons keep their view between updates, so the outline can fade.
@@ -335,22 +336,30 @@ final class Strip: NSPanel {
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        isOpaque = false; backgroundColor = .clear; hasShadow = false
-        hidesOnDeactivate = false; becomesKeyOnlyIfNeeded = true
-        animationBehavior = .none; isReleasedWhenClosed = false; allowsToolTipsWhenApplicationIsInactive = true
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        Strip.setUp(self)
+        becomesKeyOnlyIfNeeded = true; allowsToolTipsWhenApplicationIsInactive = true
         ignoresMouseEvents = false // Set explicitly, so see-through parts catch the pointer too.
-        appearance = NSAppearance(named: .vibrantDark)
         contentView = NSView()
         contentView!.wantsLayer = true
         marker.cornerRadius = 1; marker.zPosition = 10; marker.isHidden = true
         contentView!.layer!.addSublayer(marker)
-        frost.material = .hudWindow; frost.blendingMode = .behindWindow; frost.state = .active
-        frost.wantsLayer = true
-        frost.layer?.cornerRadius = 9; frost.layer?.cornerCurve = .continuous; frost.layer?.masksToBounds = true
-        frost.layer?.borderWidth = 0.5; frost.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         contentView!.addSubview(frost)
+    }
+    /// What every window beside the notch has in common.
+    static func setUp(_ w: NSPanel) {
+        w.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false
+        w.hidesOnDeactivate = false; w.animationBehavior = .none; w.isReleasedWhenClosed = false
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        w.appearance = NSAppearance(named: .vibrantDark)
+    }
+    static func makeFrost() -> NSVisualEffectView {
+        let f = NSVisualEffectView()
+        f.material = .hudWindow; f.blendingMode = .behindWindow; f.state = .active
+        f.wantsLayer = true
+        f.layer?.cornerRadius = 9; f.layer?.cornerCurve = .continuous; f.layer?.masksToBounds = true
+        f.layer?.borderWidth = 0.5; f.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        return f
     }
     override var canBecomeKey: Bool { false }
     override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r }
