@@ -30,4 +30,12 @@ C
 fi
 security unlock-keychain -p $password "$keys"
 id=$(security find-certificate -Z "$keys" | awk '/SHA-1/ { print $NF; exit }')
-codesign --force --keychain "$keys" --sign "$id" "$1"
+sign() { codesign --force --keychain "$keys" --sign "$id" "$1" }
+if ! sign "$1" 2>/dev/null; then
+    # Older versions of macOS only look in keychains on your list, so ours is on it while signing.
+    list=(${(f)"$(security list-keychains -d user | sed 's/^ *"//; s/"$//')"})
+    security list-keychains -d user -s $list "$keys"
+    sign "$1" && result=0 || result=$?
+    security list-keychains -d user -s $list
+    exit $result
+fi
