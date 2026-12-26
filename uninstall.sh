@@ -8,6 +8,7 @@ quit_app
 for name in ${(k)domain}; do restore $name; done
 restart_dock
 rm -rf "$saved"
+rm -f "$HOME/Library/Application Support/Notch Dock/signing.keychain-db" # The certificate made by sign.sh.
 defaults delete local.notchdock 2>/dev/null || true
 if [[ -d $app ]]; then
     tccutil reset All local.notchdock >/dev/null 2>&1 || true # Folder access and Accessibility. Needs the app to be there still.

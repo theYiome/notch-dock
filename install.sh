@@ -15,6 +15,7 @@ if ! xcrun --find swiftc >/dev/null 2>&1; then
 fi
 
 ./build.sh
+./sign.sh "build/Notch Dock.app" || echo "Could not sign with a lasting certificate, so macOS will ask for permissions again after an update."
 quit_app
 rm -rf "$app"
 ditto "build/Notch Dock.app" "$app"

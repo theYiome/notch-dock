@@ -8,4 +8,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh # Runs the tests too.
-      - run: zsh -n install.sh && zsh -n uninstall.sh && zsh -n settings.sh
+      - run: zsh -n install.sh && zsh -n uninstall.sh && zsh -n settings.sh && zsh -n sign.sh
+      - run: ./sign.sh "build/Notch Dock.app" && codesign --verify "build/Notch Dock.app"

@@ -36,7 +36,7 @@ cd notch-dock
 
 This builds the app on your Mac, puts it in `/Applications`, changes the settings below, restarts the Dock and opens Notch Dock. The first launch adds it to your login items. To update, run `git pull && ./install.sh`; settings you changed back yourself stay that way.
 
-macOS asks for access the first time you open a folder such as Downloads. The app is signed for your own Mac only, so it asks again after each update.
+macOS asks for access the first time you open a folder such as Downloads. It asks once: the installer makes a certificate for your Mac and signs every update with it, so macOS keeps the permissions. The certificate is in `~/Library/Application Support/Notch Dock/signing.keychain-db`, apart from your own keychain. Programs running under your account could use it to pass as Notch Dock, so if that worries you, don't allow Accessibility.
 
 ### What it changes in macOS
 
@@ -77,7 +77,7 @@ Everything on this page works without the Accessibility permission, except:
 | Right-click an app | Recent files, pinning, hide, quit | Also its windows on this desktop and its "New…" commands (English menus only) |
 | Unread badges | Not shown | Shown |
 
-To allow it, right-click an icon and choose Notch Dock > Allow Windows and Badges…. It has to be allowed again after each update.
+To allow it, right-click an icon and choose Notch Dock > Allow Windows and Badges…. Updating from 2.3 or earlier cancels it one last time: switch Notch Dock off and on in System Settings > Privacy & Security > Accessibility.
 
 The first time you choose Empty Trash, macOS asks whether Notch Dock may control Finder.
 

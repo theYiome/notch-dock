@@ -15,7 +15,7 @@ cat > "$A/Info.plist" <<'P'
 <key>CFBundleName</key><string>Notch Dock</string>
 <key>CFBundleExecutable</key><string>NotchDock</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.3</string>
+<key>CFBundleShortVersionString</key><string>2.4</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Shows your downloads and saves files you drop on the Downloads icon.</string>
