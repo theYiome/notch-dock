@@ -16,6 +16,7 @@ Your Dock, in the menu bar. Notch Dock shows your apps left of the MacBook notch
 | Key | Does |
 |---|---|
 | Arrows, Home, End, or typing a name | Choose |
+| Space | Preview with Quick Look; the arrows then show the next file |
 | Return | Open; folders open in place |
 | Command-Up | Back |
 | Tab, Shift-Tab | Next or previous pinned folder |

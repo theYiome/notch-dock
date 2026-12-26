@@ -1,10 +1,11 @@
 import AppKit
 import QuickLookThumbnailing
+import QuickLookUI
 
 enum SortOrder: String, CaseIterable { case added = "Date Added", name = "Name", kind = "Kind" }
 
 /// The panel that grows out of a folder icon. Files can be opened, dragged out or right-clicked, and folders
-/// open in place. Keys: arrows, Return, Escape, Tab for the next pinned folder, Command-Up to go back,
+/// open in place. Keys: arrows, Space for a preview, Return, Escape, Tab for the next pinned folder, Command-Up to go back,
 /// Command-Delete for the Trash, or typing the start of a name.
 final class FolderPanel: NSPanel {
     var onClose: () -> Void = {}, onDragStart: () -> Void = {}, onTab: (Int) -> Void = { _ in }
@@ -148,6 +149,7 @@ final class FolderPanel: NSPanel {
         guard !isClosing else { return }
         isClosing = true
         monitors.forEach(NSEvent.removeMonitor); monitors = []
+        if isPreviewing { QLPreviewPanel.shared().orderOut(nil) }
         hasShadow = false; ignoresMouseEvents = true
         onClose()
         animate(opening: false) { self.orderOut(nil) }
@@ -178,12 +180,14 @@ final class FolderPanel: NSPanel {
         if let selected, selected < views.count { views[selected].isSelected = false }
         selected = min(max(i, 0), views.count - 1)
         views[selected!].isSelected = true
+        if isPreviewing { QLPreviewPanel.shared().reloadData() }
     }
     override func keyDown(with event: NSEvent) {
         let command = event.modifierFlags.contains(.command), now = selected
         switch event.keyCode {
         case 53: dismiss() // Escape
         case 48: onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
+        case 49 where typed.isEmpty || Date().timeIntervalSince(typedAt) >= 1: choose(now ?? 0); togglePreview() // Space, unless it's part of a name.
         case 36, 76: if let now { views[now].open() } // Return, Enter
         case 51 where command: if let now { views[now].trash() } // Delete
         case 126 where command: goBack()
@@ -207,6 +211,40 @@ final class FolderPanel: NSPanel {
         keyDown(with: event)
         return true
     }
+}
+
+// MARK: - Quick Look
+
+/// macOS finds us through the key window, and closes the preview itself on Space or Escape.
+extension FolderPanel: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    private var chosen: FileView? { selected.flatMap { $0 < views.count ? views[$0] : nil } }
+    private var isPreviewing: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible && QLPreviewPanel.shared().delegate === self }
+    private func togglePreview() {
+        guard chosen != nil, let p = QLPreviewPanel.shared() else { return }
+        if isPreviewing { p.orderOut(nil) } else { p.makeKeyAndOrderFront(nil) }
+    }
+    func preview(_ v: FileView) { if let i = views.firstIndex(of: v) { choose(i); if !isPreviewing { togglePreview() } } }
+
+    override func acceptsPreviewPanelControl(_ p: QLPreviewPanel!) -> Bool { !isClosing }
+    override func beginPreviewPanelControl(_ p: QLPreviewPanel!) {
+        p.dataSource = self; p.delegate = self
+        p.level = NSWindow.Level(rawValue: level.rawValue + 1)
+    }
+    override func endPreviewPanelControl(_ p: QLPreviewPanel!) {
+        p.dataSource = nil; p.delegate = nil
+        if !isClosing { makeKey() } // Keys go on working here.
+    }
+    func numberOfPreviewItems(in p: QLPreviewPanel!) -> Int { chosen == nil ? 0 : 1 }
+    func previewPanel(_ p: QLPreviewPanel!, previewItemAt i: Int) -> QLPreviewItem! { chosen.map { $0.url as NSURL } }
+    /// The other keys work as if there were no preview, so arrows show the next file.
+    func previewPanel(_ p: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard event.type == .keyDown, [123, 124, 125, 126, 36, 76, 115, 119].contains(event.keyCode) else { return false }
+        keyDown(with: event)
+        return true
+    }
+    /// The preview zooms out of the file's icon, and back into it.
+    func previewPanel(_ p: QLPreviewPanel!, sourceFrameOnScreenFor item: QLPreviewItem!) -> NSRect { chosen?.iconOnScreen ?? .zero }
+    func previewPanel(_ p: QLPreviewPanel!, transitionImageFor item: QLPreviewItem!, contentRect: UnsafeMutablePointer<NSRect>!) -> Any! { chosen?.image }
 }
 
 final class FileView: NSView, NSDraggingSource {
@@ -247,6 +285,8 @@ final class FileView: NSView, NSDraggingSource {
     override func hitTest(_ p: NSPoint) -> NSView? { frame.contains(p) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    var image: NSImage? { icon.image }
+    var iconOnScreen: NSRect { window?.convertToScreen(convert(icon.frame, to: nil)) ?? .zero }
     func open() { panel?.open(url) }
     override func accessibilityPerformPress() -> Bool { open(); return true }
     override func mouseDown(with e: NSEvent) { pressedAt = e.locationInWindow }
@@ -265,6 +305,7 @@ final class FileView: NSView, NSDraggingSource {
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu(), url = url
         m.addItem(Item("Open") { [weak self] in self?.open() })
+        m.addItem(Item("Quick Look") { [weak self] in if let self { self.panel?.preview(self) } })
         m.addItem(Item("Show in Finder") { [weak self] in NSWorkspace.shared.activateFileViewerSelecting([url]); self?.panel?.dismiss() })
         m.addItem(.separator())
         m.addItem(Item("Move to Trash") { [weak self] in self?.trash() })
